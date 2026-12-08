@@ -70,8 +70,13 @@ func initializeRedisClientManager() {
 func authenticatedRedisClient(opts *redis.Options) *redis.Client {
 	copy := *opts
 	if copy.Network == "unix" && copy.TLSConfig == nil {
+		// go-redis treats a negative dial timeout as no deadline.
+		timeout := copy.DialTimeout
+		if timeout < 0 {
+			timeout = 0
+		}
 		copy.Dialer = func(ctx context.Context, _ string, address string) (net.Conn, error) {
-			return redisconn.DialUnixContext(ctx, address, copy.DialTimeout, true)
+			return redisconn.DialUnixContext(ctx, address, timeout, true)
 		}
 	}
 	return redis.NewClient(&copy)
