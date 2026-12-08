@@ -3,7 +3,7 @@
 load("@io_bazel_rules_go//go:def.bzl", "go_test")
 load("@rules_python//python:py_test.bzl", "py_test")
 
-def redis_go_test(name, schema = "//dist:schema", initialize = True, **kwargs):
+def redis_go_test(name, schema = "//dist:schema", initialize = True, native_auth = False, **kwargs):
     fixtures = kwargs.pop("data", [])
     tags = kwargs.pop("tags", [])
     go_test(
@@ -29,6 +29,7 @@ def redis_go_test(name, schema = "//dist:schema", initialize = True, **kwargs):
             "$(location //tools/test:dbinit)",
             "$(location //tools/test:platform.json)",
             "1" if initialize else "0",
+            "1" if native_auth else "0",
         ],
         data = fixtures + [
             ":" + name + "_binary",

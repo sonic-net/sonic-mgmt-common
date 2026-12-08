@@ -172,24 +172,26 @@ def _codegen_tree_impl(ctx):
     args = ctx.actions.args()
     args.add("--models", ctx.file.models.path)
     args.add("--bindings", ctx.file.bindings)
+    args.add("--redisconn", ctx.file.redisconn)
     args.add_all(ctx.files.docs, before_each = "--doc")
     args.add("--output", output.path)
     ctx.actions.run(
         executable = ctx.executable._stager,
         arguments = [args],
-        inputs = [ctx.file.models, ctx.file.bindings] + ctx.files.docs,
+        inputs = [ctx.file.models, ctx.file.bindings, ctx.file.redisconn] + ctx.files.docs,
         tools = [ctx.attr._stager[DefaultInfo].files_to_run],
         outputs = [output],
         execution_requirements = {"block-network": "1"},
         mnemonic = "MgmtCodegenLayout",
     )
-    return [DefaultInfo(files = depset([output])), OutputGroupInfo(generated_code = depset([ctx.file.bindings, ctx.file.models]))]
+    return [DefaultInfo(files = depset([output])), OutputGroupInfo(generated_code = depset([ctx.file.bindings, ctx.file.models, ctx.file.redisconn]))]
 
 codegen_tree = rule(
     implementation = _codegen_tree_impl,
     attrs = {
         "models": attr.label(allow_single_file = True, mandatory = True),
         "bindings": attr.label(allow_single_file = True, mandatory = True),
+        "redisconn": attr.label(allow_single_file = True, mandatory = True),
         "docs": attr.label_list(allow_files = True),
         "_stager": attr.label(default = "//tools/bazel:stage_codegen", executable = True, cfg = "exec"),
     },

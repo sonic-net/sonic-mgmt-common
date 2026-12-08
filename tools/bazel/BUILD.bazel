@@ -12,6 +12,8 @@ flatten(
     tars = [
         "@mgmt_test_deps//redis-server/amd64",
         "@libyang//:libyang_pkg",
+        "@sonic_swss_common//tools/bazel/runtime:test_runtime",
+        "@sonic_swss_common//dist:libswsscommon_pkg",
     ],
     visibility = ["//visibility:public"],
 )

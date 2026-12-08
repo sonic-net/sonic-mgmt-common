@@ -1,0 +1,17 @@
+load("//tools/bazel:redis_test.bzl", "redis_go_test")
+
+redis_go_test(
+    name = "nativeconn_test",
+    srcs = [
+        "existing_tls_test.go",
+        "fixture_test.go",
+        "redis_clients_test.go",
+    ],
+    initialize = False,
+    native_auth = True,
+    tags = ["exclusive"],
+    deps = [
+        "//redisconn",
+        "@com_github_redis_go_redis_v9//:go-redis",
+    ],
+)

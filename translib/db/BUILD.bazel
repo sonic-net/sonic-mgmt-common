@@ -39,6 +39,7 @@ go_library(
     deps = [
         "//cvl",
         "//cvl/common",
+        "//redisconn",
         "//translib/tlerr",
         "@com_github_golang_glog//:glog",
         "@com_github_kylelemons_godebug//pretty",
@@ -66,6 +67,7 @@ redis_go_test(
         "db_table_pattern_test.go",
         "db_test.go",
         "db_value_test.go",
+        "rcm_configured_test.go",
     ],
     embed = [":db"],
     deps = [

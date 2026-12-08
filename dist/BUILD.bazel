@@ -87,6 +87,7 @@ codegen_tree(
     bindings = "//translib/ocbinds:generated_bindings",
     docs = [":model_docs"],
     models = "//models/yang:prepared_models",
+    redisconn = "//redisconn:sdk_dial",
 )
 
 tar(
@@ -124,6 +125,7 @@ py_test(
         "$(location //translib/ocbinds:generated_bindings)",
         "$(location //models/yang:prepared_models)",
         "$(location //debian:sonic-mgmt-common-codegen.install)",
+        "$(location //redisconn:sdk_dial)",
         "$(locations :model_docs)",
     ],
     data = [
@@ -131,6 +133,7 @@ py_test(
         ":model_docs",
         "//debian:sonic-mgmt-common-codegen.install",
         "//models/yang:prepared_models",
+        "//redisconn:sdk_dial",
         "//translib/ocbinds:generated_bindings",
     ],
 )

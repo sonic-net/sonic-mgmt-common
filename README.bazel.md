@@ -9,8 +9,14 @@ Python 3.13. It does not generate Debian packages.
 | --- | --- |
 | `//cvl`, `//translib`, `//translib/ocbinds` | Source-owned Go library providers, including generated bindings |
 | `//dist:runtime` | Reproducible TAR: `/usr/models/yang`, `/usr/sbin/schema`, `/usr/sbin/cvl_cfg.json` |
-| `//dist:codegen` | Reproducible TAR of prepared YANG, generated Go bindings, and tree/HTML documentation for build consumers |
+| `//dist:codegen` | Reproducible TAR of prepared YANG, generated Go bindings, the native Redis adapter, and tree/HTML documentation for build consumers |
 | `//translib/ocbinds:generated_bindings` | Generated `ocbinds.go`, outside the source tree |
+
+The native Redis adapter and `libswsscommon` come from the same pinned
+`sonic-swss-common` owner. Bazel prepares `redisconn/dial.go` from that owner's
+public Go provider in its output tree and includes it in the code-generation
+TAR. It does not require an installed SDK or a sibling source checkout. Make
+continues to prepare the adapter from the installed SDK.
 
 The runtime and code-generation TAR tests compare all installed files against
 the existing `debian/*.install` contracts, including their bytes and archive
@@ -49,6 +55,18 @@ it does not replace the registry with a review snapshot.
 these test models. The default transformer suite uses the existing `testapp`
 tests. Experimental prune tag variants are outside this initial configuration.
 
+The existing native Go-client integration tests also run under Bazel:
+
+```sh
+bazel test //internal/nativeconn:nativeconn_test
+bazel test --@io_bazel_rules_go//go/config:race=true //internal/nativeconn:nativeconn_test
+```
+
+These tests require root in an isolated Docker container because they create
+fixed authentication runtime files. The fixture refuses to replace an existing
+`/run/redis-auth` directory. The target runs exclusively so its policy changes
+cannot interfere with other Redis suites.
+
 Tests start private Redis instances with isolated sockets, ports, data and
 configuration. The declared Redis and libyang runtime uses its matching Trixie
 loader; tests never stop or modify a worker's Redis service. Existing CVL
@@ -69,6 +87,11 @@ SONiC patches and dependency tests now belong to `openconfig_goyang` and
 `openconfig_ygot`; this repository consumes their public targets. Gazelle reads the source module directly.
 A consuming module can select a newer compatible Go dependency through its own
 `go.mod`. CI records the selected versions for review.
+
+The native owner requires the Trixie host platform for its schema-generation
+tools, as configured in `.bazelrc`. Owner and consumer roots retain `rules_cc`
+0.2.20 for the Bazel 8.5.1 native runtime imports. They initialize the native
+owner's Rust extension with no SDK because these targets compile only Go and C/C++.
 
 Python tool dependencies are pinned with hashes in `requirements_lock.txt`.
 `tools/test/apt.lock.json` freezes the AMD64 Redis 8.0.2 test runtime and its

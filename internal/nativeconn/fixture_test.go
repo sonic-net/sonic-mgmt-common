@@ -131,7 +131,7 @@ func setup(t *testing.T, tls bool) *fixture {
 		makeCertificate(t, filepath.Join(dir, "legacy.crt"), filepath.Join(dir, "server.key"), "127.0.0.1")
 	}
 	f.socket = startRedis(t, dir, "primary", "primary-writer", f.port)
-	f.policy = map[string]interface{}{"username": "primary-writer", "unix_socket": f.socket, "tcp_host": "127.0.0.1", "tcp_port": 0}
+	f.policy = map[string]interface{}{"username": "primary-writer", "unix_socket": f.socket, "tcp_host": "127.0.0.1", "tcp_port": 0, "server_uid": os.Geteuid()}
 	f.setPolicy(f.policy)
 	return f
 }

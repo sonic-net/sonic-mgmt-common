@@ -5,12 +5,16 @@ import tarfile
 
 
 def main():
-    archive, bindings, models, manifest, *docs = [Path(arg) for arg in sys.argv[1:]]
+    archive, bindings, models, manifest, redisconn, *docs = [Path(arg) for arg in sys.argv[1:]]
     # The old install destinations share this source-tree prefix. TAR users
     # consume these as build inputs without installing anything on the worker.
     prefix = "sonic/src/sonic-mgmt-common/"
     expected = {}
-    by_source = {"translib/ocbinds/ocbinds.go": bindings, "build/yang": models}
+    by_source = {
+        "translib/ocbinds/ocbinds.go": bindings,
+        "build/yang": models,
+        "redisconn/dial.go": redisconn,
+    }
     by_source.update({"models/yang/" + doc.name: doc for doc in docs})
     for line in manifest.read_text().splitlines():
         source, destination = line.split()
