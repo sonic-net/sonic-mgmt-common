@@ -75,7 +75,8 @@ stages:
         project: build
         pipeline: '9'
         runVersion: specific
-        runId: '1288226'
+        # Native authentication policy includes server_uid.
+        runId: '1296664'
         artifact: sonic-swss-common-trixie
         patterns: |
           libswsscommon_*.deb
@@ -126,8 +127,10 @@ stages:
 
     - script: |
         set -e
-        sudo /usr/local/go/bin/go test -mod=vendor -count=1 -v ./internal/nativeconn
-        sudo /usr/local/go/bin/go test -mod=vendor -count=1 -race -v ./internal/nativeconn
+        sudo env SWSS_AUTH_TEST_CONTAINER=1 GOTOOLCHAIN=local \
+          /usr/local/go/bin/go test -mod=vendor -count=1 -v ./internal/nativeconn
+        sudo env SWSS_AUTH_TEST_CONTAINER=1 GOTOOLCHAIN=local \
+          /usr/local/go/bin/go test -mod=vendor -count=1 -race -v ./internal/nativeconn
       displayName: "Redis authentication tests"
 
     - publish: $(System.DefaultWorkingDirectory)/

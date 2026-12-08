@@ -101,8 +101,14 @@ func startRedis(t *testing.T, directory, name, username string, port int) string
 
 func setup(t *testing.T, tls bool) *fixture {
 	t.Helper()
-	if os.Geteuid() != 0 || os.Getenv("SWSS_AUTH_TEST_CONTAINER") != "1" {
+	if os.Getenv("SWSS_AUTH_TEST_CONTAINER") != "1" {
 		t.Skip("run in an isolated root container")
+	}
+	if os.Geteuid() != 0 {
+		t.Fatal("opted-in native authentication tests require root")
+	}
+	if _, err := os.Stat("/.dockerenv"); err != nil {
+		t.Fatal("opted-in native authentication tests require an isolated Docker container")
 	}
 	if err := os.Mkdir(testRoot, 0755); err != nil {
 		t.Fatal("refusing to replace runtime files:", err)
