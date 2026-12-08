@@ -55,16 +55,16 @@ it does not replace the registry with a review snapshot.
 these test models. The default transformer suite uses the existing `testapp`
 tests. Experimental prune tag variants are outside this initial configuration.
 
-The existing native Go-client integration tests also run under Bazel:
+The native authentication tests exercise CVL and both translib client factories:
 
 ```sh
-bazel test //internal/nativeconn:nativeconn_test
-bazel test --@io_bazel_rules_go//go/config:race=true //internal/nativeconn:nativeconn_test
+bazel test //cvl/internal/util:util_auth_test //translib/db:db_auth_test
+bazel test --@io_bazel_rules_go//go/config:race=true //cvl/internal/util:util_auth_test //translib/db:db_auth_test
 ```
 
 These tests require root in an isolated Docker container because they create
 fixed authentication runtime files. The fixture refuses to replace an existing
-`/run/redis-auth` directory. The target runs exclusively so its policy changes
+`/run/redis-auth` directory. Both targets run exclusively so their policy changes
 cannot interfere with other Redis suites.
 
 Tests start private Redis instances with isolated sockets, ports, data and

@@ -75,3 +75,16 @@ redis_go_test(
         "@com_github_redis_go_redis_v9//:go-redis",
     ],
 )
+
+redis_go_test(
+    name = "db_auth_test",
+    srcs = ["redis_auth_test.go"],
+    embed = [":db"],
+    initialize = False,
+    native_auth = True,
+    tags = ["exclusive"],
+    deps = [
+        "//internal/nativeconn",
+        "@com_github_redis_go_redis_v9//:go-redis",
+    ],
+)

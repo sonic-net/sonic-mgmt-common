@@ -1,4 +1,5 @@
-package nativeconn_test
+// Package nativeconn provides isolated Redis acceptance checks for client factories.
+package nativeconn
 
 import (
 	"bufio"
@@ -70,13 +71,15 @@ func makeCertificate(t *testing.T, cert, key string, ip string) {
 	write(t, key, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(private)}), 0600)
 }
 
-func startRedis(t *testing.T, directory, name, username string, port int) string {
+func startRedis(t *testing.T, directory, name, username string, port int, tls bool) string {
 	t.Helper()
 	socket := filepath.Join(directory, name+".sock")
 	acl := filepath.Join(directory, name+".acl")
 	write(t, acl, []byte("user default on nopass ~* +@read +select +ping\nuser "+username+" on >"+testPassword+" ~* &* +@all\n"), 0600)
-	args := []string{"--port", "0", "--unixsocket", socket, "--unixsocketperm", "777", "--save", "", "--appendonly", "no", "--aclfile", acl}
-	if port > 0 {
+	args := []string{"--port", "0", "--unixsocket", socket, "--unixsocketperm", "766", "--save", "", "--appendonly", "no", "--aclfile", acl}
+	if !tls {
+		args = append(args, "--bind", "127.0.0.1", "--port", fmt.Sprint(port))
+	} else {
 		args = append(args, "--bind", "127.0.0.1", "--tls-port", fmt.Sprint(port), "--tls-cert-file", filepath.Join(directory, "legacy.crt"), "--tls-key-file", filepath.Join(directory, "server.key"), "--tls-ca-cert-file", filepath.Join(directory, "legacy.crt"), "--tls-auth-clients", "no")
 	}
 	server := exec.Command("redis-server", args...)
@@ -127,16 +130,18 @@ func setup(t *testing.T, tls bool) *fixture {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	f := &fixture{t: t, dir: dir}
-	if tls {
+	{
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
 		}
 		f.port = listener.Addr().(*net.TCPAddr).Port
 		listener.Close()
-		makeCertificate(t, filepath.Join(dir, "legacy.crt"), filepath.Join(dir, "server.key"), "127.0.0.1")
+		if tls {
+			makeCertificate(t, filepath.Join(dir, "legacy.crt"), filepath.Join(dir, "server.key"), "127.0.0.1")
+		}
 	}
-	f.socket = startRedis(t, dir, "primary", "primary-writer", f.port)
+	f.socket = startRedis(t, dir, "primary", "primary-writer", f.port, tls)
 	f.policy = map[string]interface{}{"username": "primary-writer", "unix_socket": f.socket, "tcp_host": "127.0.0.1", "tcp_port": 0, "server_uid": os.Geteuid()}
 	f.setPolicy(f.policy)
 	return f

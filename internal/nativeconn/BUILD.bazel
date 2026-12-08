@@ -1,15 +1,18 @@
-load("//tools/bazel:redis_test.bzl", "redis_go_test")
+load("@io_bazel_rules_go//go:def.bzl", "go_library")
 
-redis_go_test(
-    name = "nativeconn_test",
+go_library(
+    name = "nativeconn",
+    testonly = True,
     srcs = [
-        "existing_tls_test.go",
-        "fixture_test.go",
-        "redis_clients_test.go",
+        "existing_transport.go",
+        "fixture.go",
+        "redis_clients.go",
     ],
-    initialize = False,
-    native_auth = True,
-    tags = ["exclusive"],
+    importpath = "github.com/Azure/sonic-mgmt-common/internal/nativeconn",
+    visibility = [
+        "//cvl/internal/util:__pkg__",
+        "//translib/db:__pkg__",
+    ],
     deps = [
         "//redisconn",
         "@com_github_redis_go_redis_v9//:go-redis",

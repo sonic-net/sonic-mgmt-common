@@ -128,9 +128,9 @@ stages:
     - script: |
         set -e
         sudo env SWSS_AUTH_TEST_CONTAINER=1 GOTOOLCHAIN=local \
-          /usr/local/go/bin/go test -mod=vendor -count=1 -v ./internal/nativeconn
+          /usr/local/go/bin/go test -mod=vendor -p 1 -count=1 -run '^TestNativeRedisClient$' -v ./cvl/internal/util ./translib/db
         sudo env SWSS_AUTH_TEST_CONTAINER=1 GOTOOLCHAIN=local \
-          /usr/local/go/bin/go test -mod=vendor -count=1 -race -v ./internal/nativeconn
+          /usr/local/go/bin/go test -mod=vendor -p 1 -count=1 -race -run '^TestNativeRedisClient$' -v ./cvl/internal/util ./translib/db
       displayName: "Redis authentication tests"
 
     - publish: $(System.DefaultWorkingDirectory)/
