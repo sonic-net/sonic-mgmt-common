@@ -1,4 +1,5 @@
-load("@io_bazel_rules_go//go:def.bzl", "go_library", "go_test")
+load("@io_bazel_rules_go//go:def.bzl", "go_library")
+load("//tools/bazel:redis_test.bzl", "redis_go_test")
 
 go_library(
     name = "path",
@@ -21,14 +22,14 @@ go_library(
     ],
 )
 
-go_test(
+redis_go_test(
     name = "path_test",
     srcs = [
         "path_test.go",
         "path_validator_test.go",
     ],
-    args = ["-test.v"],
     embed = [":path"],
+    initialize = False,
     deps = [
         "@com_github_openconfig_gnmi//proto/gnmi",
         "@com_github_openconfig_ygot//ygot",

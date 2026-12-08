@@ -1,4 +1,5 @@
-load("@io_bazel_rules_go//go:def.bzl", "go_library", "go_test")
+load("@io_bazel_rules_go//go:def.bzl", "go_library")
+load("//tools/bazel:redis_test.bzl", "redis_go_test")
 
 go_library(
     name = "platform",
@@ -11,9 +12,9 @@ go_library(
     ],
 )
 
-go_test(
+redis_go_test(
     name = "platform_test",
     srcs = ["platform_test.go"],
-    args = ["-test.v"],
     embed = [":platform"],
+    initialize = False,
 )

@@ -54,8 +54,8 @@ def main():
         destination = root / "testlogs" / source.relative_to("bazel-testlogs")
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, destination)
-    # These direct rules_go suites need verbose output for per-case XML.
-    # A successful process with an empty report is insufficient evidence.
+    # Keep nonempty execution reports for both rules_go and runtime-wrapped
+    # suites. Their verbose Go logs retain the individual assertions.
     if os.environ.get("CI_DEFAULT_TEST_RESULT") == "success":
         for suite in ("ocbinds", "path", "platform"):
             report = root / "testlogs/translib" / suite / (suite + "_test") / "test.xml"
