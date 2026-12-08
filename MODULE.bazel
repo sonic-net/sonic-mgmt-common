@@ -16,7 +16,7 @@ bazel_dep(name = "libyang", version = "3.12.2.sonic.10")
 bazel_dep(name = "oc-pyang", version = "0.1.10.sonic.2", repo_name = "oc_pyang")
 bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "rules_go", version = "0.65.0.sonic.2", repo_name = "io_bazel_rules_go")
-bazel_dep(name = "rules_cc", version = "0.2.20")
+bazel_dep(name = "rules_cc", version = "0.2.22")
 bazel_dep(name = "rules_distroless", version = "0.9.4.sonic.26")
 bazel_dep(name = "rules_python", version = "1.9.0.sonic.2")
 bazel_dep(name = "rules_rs", version = "0.1.0")
@@ -35,12 +35,6 @@ single_version_override(
 single_version_override(
     module_name = "tar.bzl",
     version = "0.10.5.sonic.2",
-)
-
-# Common's declared native runtime uses cc_import on Bazel 8.5.1.
-single_version_override(
-    module_name = "rules_cc",
-    version = "0.2.20",
 )
 
 # Common also exports Rust bindings. This Go/C consumer needs no Rust SDK.

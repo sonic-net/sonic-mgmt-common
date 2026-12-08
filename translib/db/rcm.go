@@ -59,7 +59,7 @@ func initializeRedisClientManager() {
 	rcm.mu.Lock()
 	defer rcm.mu.Unlock()
 	for dbNum := DBNum(0); dbNum < MaxDB; dbNum++ {
-		if name := getDBInstName(dbNum); name == "" || !isDbInstPresent(name) {
+		if len(getDBInstName(dbNum)) == 0 {
 			continue
 		}
 		// Create a Redis Client for each database.

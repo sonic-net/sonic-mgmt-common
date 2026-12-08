@@ -18,12 +18,6 @@ single_version_override(
     version = "0.10.5.sonic.2",
 )
 
-# Match the owner's Bazel 8.5.1 native runtime compatibility requirement.
-single_version_override(
-    module_name = "rules_cc",
-    version = "0.2.20",
-)
-
 rust = use_extension("@rules_rs//rs:rules_rust_reexported_extensions.bzl", "rust")
 rust.toolchain(versions = [])
 

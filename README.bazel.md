@@ -89,9 +89,9 @@ A consuming module can select a newer compatible Go dependency through its own
 `go.mod`. CI records the selected versions for review.
 
 The native owner requires the Trixie host platform for its schema-generation
-tools, as configured in `.bazelrc`. Owner and consumer roots retain `rules_cc`
-0.2.20 for the Bazel 8.5.1 native runtime imports. They initialize the native
-owner's Rust extension with no SDK because these targets compile only Go and C/C++.
+tools, as configured in `.bazelrc`. The owner and consumer roots initialize the
+native owner's Rust extension without an SDK because these targets compile only
+Go and C/C++.
 
 Python tool dependencies are pinned with hashes in `requirements_lock.txt`.
 `tools/test/apt.lock.json` freezes the AMD64 Redis 8.0.2 test runtime and its

@@ -44,7 +44,6 @@ stages:
     - checkout: self
       clean: true
       submodules: recursive
-      path: s
       displayName: 'Checkout code'
 
     - task: DownloadPipelineArtifact@2
@@ -63,7 +62,6 @@ stages:
             target/debs/trixie/libpcre3-dev_*.deb
             target/debs/trixie/libyang*.deb
             target/debs/trixie/libnl-3-200_*.deb
-            target/debs/trixie/libnl-genl-3-200_*.deb
             target/debs/trixie/libnl-route-3-200_*.deb
             target/debs/trixie/libnl-nf-3-200_*.deb
             target/python-wheels/trixie/sonic_yang_models*.whl
@@ -109,7 +107,6 @@ stages:
 
         # Native Redis binding headers and library must match the selected source.
         sudo dpkg -i ../target/debs/trixie/libnl-3-200_*.deb \
-                     ../target/debs/trixie/libnl-genl-3-200_*.deb \
                      ../target/debs/trixie/libnl-route-3-200_*.deb \
                      ../target/debs/trixie/libnl-nf-3-200_*.deb \
                      ../target/debs/trixie/libswsscommon_*.deb \
