@@ -66,6 +66,7 @@ redis_go_test(
         "db_table_pattern_test.go",
         "db_test.go",
         "db_value_test.go",
+        "rcm_configured_test.go",
     ],
     embed = [":db"],
     deps = [
