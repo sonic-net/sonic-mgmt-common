@@ -61,9 +61,6 @@ stages:
             target/debs/trixie/libpcrecpp0v5_*.deb
             target/debs/trixie/libpcre3-dev_*.deb
             target/debs/trixie/libyang*.deb
-            target/debs/trixie/libnl-3-200_*.deb
-            target/debs/trixie/libnl-route-3-200_*.deb
-            target/debs/trixie/libnl-nf-3-200_*.deb
             target/python-wheels/trixie/sonic_yang_models*.whl
       displayName: "Download sonic buildimage"
 
@@ -105,11 +102,11 @@ stages:
         sudo dpkg -i ../target/debs/trixie/libyang3_*.deb \
                      ../target/debs/trixie/libyang-dev_3*.deb
 
+        # Install the missing libnl runtime through apt so it matches the builder.
+        sudo apt-get install -y libnl-nf-3-200
+
         # Native Redis binding headers and library must match the selected source.
-        sudo dpkg -i ../target/debs/trixie/libnl-3-200_*.deb \
-                     ../target/debs/trixie/libnl-route-3-200_*.deb \
-                     ../target/debs/trixie/libnl-nf-3-200_*.deb \
-                     ../target/debs/trixie/libswsscommon_*.deb \
+        sudo dpkg -i ../target/debs/trixie/libswsscommon_*.deb \
                      ../target/debs/trixie/libswsscommon-dev_*.deb
       displayName: "Install dependency"
 
