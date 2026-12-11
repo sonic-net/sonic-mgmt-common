@@ -7,6 +7,7 @@ trigger:
   branches:
     include:
     - master
+    - gh-readonly-queue/master/*
     - 202???
 
 pr:
@@ -28,6 +29,7 @@ variables:
 
 stages:
 - stage: Build
+  condition: and(succeeded(), not(startsWith(variables['Build.SourceBranch'], 'refs/heads/gh-readonly-queue/master/')))
   jobs:
   - job:
     displayName: "Build"
@@ -177,3 +179,16 @@ stages:
 
         exit ${STATUS}
       displayName: "Sanity test"
+
+- stage: MergeQueue
+  dependsOn: []
+  condition: startsWith(variables['Build.SourceBranch'], 'refs/heads/gh-readonly-queue/master/')
+  jobs:
+  - job: MergeQueue
+    displayName: Merge queue acknowledgement
+    pool: server
+    timeoutInMinutes: 5
+    steps:
+    - task: Delay@1
+      inputs:
+        delayForMinutes: '0'
