@@ -61,13 +61,11 @@ static void ly_set_log_callback(int enable) {
 */
 import "C"
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"io/ioutil"
 	fileLog "log"
-	"net"
 	"os"
 	"os/signal"
 	"runtime"
@@ -744,16 +742,7 @@ func getRedisOptions(dbName string) *redis.Options {
 	opt.Addr = dbAddr
 	opt.Password = GetDbPassword(dbName)
 	opt.DB = GetDbId(dbName)
-	if opt.Network == "unix" && opt.TLSConfig == nil {
-		// go-redis treats a negative dial timeout as no deadline.
-		timeout := opt.DialTimeout
-		if timeout < 0 {
-			timeout = 0
-		}
-		opt.Dialer = func(ctx context.Context, _ string, address string) (net.Conn, error) {
-			return redisconn.DialUnixContext(ctx, address, timeout, true)
-		}
-	}
+	redisconn.ConfigureUnixAuth(&opt)
 
 	return &opt
 }

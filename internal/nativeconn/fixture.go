@@ -75,8 +75,9 @@ func startRedis(t *testing.T, directory, name, username string, port int, tls bo
 	t.Helper()
 	socket := filepath.Join(directory, name+".sock")
 	acl := filepath.Join(directory, name+".acl")
-	write(t, acl, []byte("user default on nopass ~* +@read +select +ping\nuser "+username+" on >"+testPassword+" ~* &* +@all\n"), 0600)
-	args := []string{"--port", "0", "--unixsocket", socket, "--unixsocketperm", "766", "--save", "", "--appendonly", "no", "--aclfile", acl}
+	write(t, acl, []byte("user default on nopass ~* &* +@read +psubscribe +punsubscribe +select +ping\nuser "+username+" on >"+testPassword+" ~* &* +@all\n"), 0600)
+	args := []string{"--port", "0", "--unixsocket", socket, "--unixsocketperm", "766", "--save", "", "--appendonly", "no", "--aclfile", acl,
+		"--notify-keyspace-events", "AKE"}
 	if !tls {
 		args = append(args, "--bind", "127.0.0.1", "--port", fmt.Sprint(port))
 	} else {

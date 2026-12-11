@@ -2,6 +2,11 @@ package nativeconn
 
 import (
 	"context"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -74,7 +79,9 @@ func testReconnect(t *testing.T, newClient func(*redis9.Options) *redis9.Client)
 func Run(t *testing.T, newClient func(*redis9.Options) *redis9.Client) {
 	t.Helper()
 	t.Run("DialTimeout", func(t *testing.T) { testDialTimeout(t, newClient) })
+	t.Run("StalledAuth", func(t *testing.T) { testStalledAuth(t, newClient) })
 	t.Run("UnixReconnect", func(t *testing.T) { testReconnect(t, newClient) })
+	t.Run("PasswordlessUnixSubscription", func(t *testing.T) { testPasswordlessUnixSubscription(t, newClient) })
 	t.Run("TCP", func(t *testing.T) { testUnselectedTransport(t, newClient, false, false) })
 	t.Run("TLS", func(t *testing.T) { testUnselectedTransport(t, newClient, true, false) })
 	t.Run("UnixTLSCustomDialer", func(t *testing.T) { testUnselectedTransport(t, newClient, true, true) })
@@ -100,5 +107,104 @@ func testDialTimeout(t *testing.T, newClient func(*redis9.Options) *redis9.Clien
 				t.Fatalf("dial timeout = %v, want %v", got, tc.normalized)
 			}
 		})
+	}
+}
+
+func testStalledAuth(t *testing.T, newClient func(*redis9.Options) *redis9.Client) {
+	t.Helper()
+	f := setup(t, false)
+	address := filepath.Join(f.dir, "stall.sock")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: address, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	f.policy["unix_socket"] = address
+	f.setPolicy(f.policy)
+
+	const expected = 5 * time.Second
+	const limit = 8 * time.Second
+	if err := listener.SetDeadline(time.Now().Add(limit)); err != nil {
+		t.Fatal(err)
+	}
+	username := f.policy["username"].(string)
+	request := fmt.Sprintf("*3\r\n$4\r\nAUTH\r\n$%d\r\n%s\r\n$%d\r\n%s\r\n", len(username), username, len(testPassword), testPassword)
+	result := make(chan error, 1)
+	go func() {
+		result <- func() error {
+			conn, err := listener.AcceptUnix()
+			if err != nil {
+				return err
+			}
+			defer conn.Close()
+			// RCM dials during construction. Subsequent dials can fail immediately.
+			listener.Close()
+			start := time.Now()
+			if err := conn.SetReadDeadline(start.Add(limit)); err != nil {
+				return err
+			}
+			received, err := io.ReadAll(io.LimitReader(conn, int64(len(request)+1)))
+			if err != nil {
+				return fmt.Errorf("waiting for the client to close the stalled AUTH connection: %w", err)
+			}
+			if string(received) != request {
+				return fmt.Errorf("expected one AUTH request before the client closed")
+			}
+			if elapsed := time.Since(start); elapsed < expected-time.Second {
+				return fmt.Errorf("client closed after %v, expected about %v", elapsed, expected)
+			}
+			return nil
+		}()
+	}()
+
+	client := newClient(&redis9.Options{Network: "unix", Addr: address, DB: 6, DialerRetries: 1, MaxRetries: -1})
+	defer client.Close()
+	if err := client.Ping(context.Background()).Err(); err == nil {
+		t.Fatal("ping succeeded without an AUTH reply")
+	}
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func testPasswordlessUnixSubscription(t *testing.T, newClient func(*redis9.Options) *redis9.Client) {
+	t.Helper()
+	f := setup(t, false)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	writer := newClient(&redis9.Options{Network: "unix", Addr: f.socket, DB: 6})
+	defer writer.Close()
+	const key = "subscribed-key"
+	if err := writer.Set(ctx, key, "before", 0).Err(); err != nil {
+		t.Fatal("writer setup failed", err)
+	}
+	// With no policy, the adapter keeps legacy passwordless dialing. An active
+	// policy with a missing credential is a configuration error for root.
+	if err := os.Remove(testRoot + "/local.json"); err != nil {
+		t.Fatal(err)
+	}
+	reader := newClient(&redis9.Options{Network: "unix", Addr: f.socket, DB: 6})
+	defer reader.Close()
+	if value, err := reader.Get(ctx, key).Result(); err != nil || value != "before" {
+		t.Fatal("passwordless Unix read failed", value, err)
+	}
+	if err := reader.Set(ctx, key, "unauthorized", 0).Err(); err == nil || !strings.HasPrefix(err.Error(), "NOPERM") {
+		t.Fatal("expected passwordless Unix write to be denied", err)
+	}
+
+	const channel = "__keyspace@6__:" + key
+	sub := reader.PSubscribe(ctx, channel)
+	defer sub.Close()
+	if _, err := sub.ReceiveTimeout(ctx, time.Second); err != nil {
+		t.Fatal("passwordless subscription failed", err)
+	}
+	if err := writer.Set(ctx, key, "after", 0).Err(); err != nil {
+		t.Fatal("authenticated write failed", err)
+	}
+	message, err := sub.ReceiveTimeout(ctx, time.Second)
+	event, ok := message.(*redis9.Message)
+	if err != nil || !ok || event.Channel != channel || event.Payload != "set" {
+		t.Fatal("expected keyspace event from authenticated write", message, err)
 	}
 }

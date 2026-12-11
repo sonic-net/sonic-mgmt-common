@@ -4,7 +4,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"net"
 	"sync"
 	"sync/atomic"
 
@@ -69,16 +68,7 @@ func initializeRedisClientManager() {
 
 func authenticatedRedisClient(opts *redis.Options) *redis.Client {
 	copy := *opts
-	if copy.Network == "unix" && copy.TLSConfig == nil {
-		// go-redis treats a negative dial timeout as no deadline.
-		timeout := copy.DialTimeout
-		if timeout < 0 {
-			timeout = 0
-		}
-		copy.Dialer = func(ctx context.Context, _ string, address string) (net.Conn, error) {
-			return redisconn.DialUnixContext(ctx, address, timeout, true)
-		}
-	}
+	redisconn.ConfigureUnixAuth(&copy)
 	return redis.NewClient(&copy)
 }
 

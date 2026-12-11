@@ -71,9 +71,8 @@ stages:
         source: specific
         project: build
         pipeline: '9'
-        runVersion: specific
-        # Native authentication policy includes server_uid.
-        runId: '1296664'
+        runVersion: latestFromBranch
+        runBranch: refs/heads/master
         artifact: sonic-swss-common-trixie
         patterns: |
           libswsscommon_*.deb
@@ -122,11 +121,21 @@ stages:
       displayName: "Build"
 
     - script: |
-        set -e
-        sudo env SWSS_AUTH_TEST_CONTAINER=1 GOTOOLCHAIN=local \
-          /usr/local/go/bin/go test -mod=vendor -p 1 -count=1 -run '^TestNativeRedisClient$' -v ./cvl/internal/util ./translib/db
-        sudo env SWSS_AUTH_TEST_CONTAINER=1 GOTOOLCHAIN=local \
-          /usr/local/go/bin/go test -mod=vendor -p 1 -count=1 -race -run '^TestNativeRedisClient$' -v ./cvl/internal/util ./translib/db
+        set -euo pipefail
+        auth_log=$(mktemp)
+        trap 'rm -f "$auth_log"' EXIT
+        run_auth_tests() {
+          sudo env SWSS_AUTH_TEST_CONTAINER=1 GOTOOLCHAIN=local \
+            /usr/local/go/bin/go test -mod=vendor -p 1 -count=1 "$@" \
+            -run '^TestNativeRedisClient$' -v ./cvl/internal/util ./translib/db | tee "$auth_log"
+          if grep -q -- '--- SKIP:' "$auth_log" || \
+             [ "$(grep -c '^--- PASS: TestNativeRedisClient (' "$auth_log")" -ne 2 ]; then
+            echo "Expected both Redis authentication suites to pass with zero skips." >&2
+            return 1
+          fi
+        }
+        run_auth_tests
+        run_auth_tests -race
       displayName: "Redis authentication tests"
 
     - publish: $(System.DefaultWorkingDirectory)/

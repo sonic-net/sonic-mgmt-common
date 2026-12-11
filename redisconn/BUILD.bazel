@@ -14,10 +14,12 @@ sdk_dial_source(
 go_library(
     name = "redisconn",
     srcs = [
+        "client.go",
         "doc.go",
         ":sdk_dial",
     ],
     cdeps = ["@sonic_swss_common//:libswsscommon_shared"],
     cgo = True,
     importpath = "github.com/Azure/sonic-mgmt-common/redisconn",
+    deps = ["@com_github_redis_go_redis_v9//:go-redis"],
 )
