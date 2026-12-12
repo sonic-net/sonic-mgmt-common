@@ -114,13 +114,14 @@ var defunct = tlerr.TranslibDBNotInit{}
 
 // notificationInfo flags
 const (
-	niLeafPath        Bits = 1 << iota // Path represents a leaf node
-	niWildcardPath                     // Path has wildcard keys
-	niWildcardSubpath                  // Some dbFldYgPathInfo.rltvPath has wildcard keys
-	niDeleteAsUpdate                   // Dont blindly treat db key delete as path delete
-	niPartial                          // Db key represents only a partial subtree of the path
-	niKeyFields                        // some db fields mapped to yang keys
-	niDynamic                          // Path mapped to dynamic table (both db and non-db data)
+	niLeafPath            Bits = 1 << iota // Path represents a leaf node
+	niWildcardPath                         // Path has wildcard keys
+	niWildcardSubpath                      // Some dbFldYgPathInfo.rltvPath has wildcard keys
+	niDeleteAsUpdate                       // Dont blindly treat db key delete as path delete
+	niPartial                              // Db key represents only a partial subtree of the path
+	niKeyFields                            // some db fields mapped to yang keys
+	niDynamic                              // Path mapped to dynamic table (both db and non-db data)
+	niSkipPlatformHealthz                  // Healthz is served by other targets
 )
 
 type notificationInfo struct {
@@ -144,6 +145,7 @@ type subscribeInfo struct {
 	id       string // Subscribe request id
 	syncDone bool   // Sync message has been sent
 	termDone bool   // Terminate message has been sent
+	sample   bool   // Stream request, including SAMPLE, ONCE and POLL
 	q        *queue.PriorityQueue
 	stop     chan struct{}
 	sDBs     []*db.DB         //Subscription DB should be used only for keyspace notification unsubscription
@@ -242,9 +244,10 @@ func Stream(req SubscribeRequest) error {
 	}
 
 	sInfo := &subscribeInfo{
-		id:  sid,
-		q:   req.Q,
-		dbs: dbs,
+		id:     sid,
+		q:      req.Q,
+		dbs:    dbs,
+		sample: true,
 	}
 
 	for _, nInfo := range sc.tgtInfos {
@@ -749,6 +752,9 @@ func (tpInfo *translatedPathInfo) newNInfo(nAppInfo *notificationAppInfo) *notif
 
 	if nAppInfo.isLeafPath() {
 		nInfo.flags.Set(niLeafPath)
+	}
+	if nAppInfo.skipPlatformHealthz {
+		nInfo.flags.Set(niSkipPlatformHealthz)
 	}
 	switch nAppInfo.deleteAction {
 	case apis.InspectPathOnDelete:

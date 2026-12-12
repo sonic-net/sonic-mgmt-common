@@ -78,6 +78,9 @@ type appOptions struct {
 	// Valid for GET API only.
 	fields []string
 
+	// Healthz is sent by its own targets for wildcard component subscriptions.
+	skipPlatformHealthz bool
+
 	// deleteEmptyEntry indicates if the db entry should be deleted upon
 	// deletion of last field. This is a non standard option.
 	deleteEmptyEntry bool
