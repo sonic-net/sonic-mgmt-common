@@ -46,6 +46,8 @@ func init() {
 	XlateFuncBind("DbToYang_intf_name_xfmr", DbToYang_intf_name_xfmr)
 	XlateFuncBind("YangToDb_intf_mtu_xfmr", YangToDb_intf_mtu_xfmr)
 	XlateFuncBind("DbToYang_intf_mtu_xfmr", DbToYang_intf_mtu_xfmr)
+	XlateFuncBind("YangToDb_intf_type_xfmr", YangToDb_intf_type_xfmr)
+	XlateFuncBind("DbToYang_intf_type_xfmr", DbToYang_intf_type_xfmr)
 	XlateFuncBind("DbToYang_intf_admin_status_xfmr", DbToYang_intf_admin_status_xfmr)
 	XlateFuncBind("YangToDb_intf_enabled_xfmr", YangToDb_intf_enabled_xfmr)
 	XlateFuncBind("DbToYang_intf_enabled_xfmr", DbToYang_intf_enabled_xfmr)
@@ -129,16 +131,18 @@ const (
 	PORTCHANNEL = "PortChannel"
 	VLAN        = "Vlan"
 	CPU         = "CPU"
+	LOOPBACK    = "Loopback"
 )
 
 const (
-	HARDWARE_PORT       = "hardware-port"
-	PORT_INDEX          = "index"
-	PORT_OPER_STATUS    = "oper_status"
-	PORT_MAC_ADDR       = "mac-address"
-	PORTCHANNEL_TN      = "PORTCHANNEL"
-	LAG_TABLE_TN        = "LAG_TABLE"
-	LAG_MEMBER_TABLE_TN = "LAG_MEMBER_TABLE"
+	HARDWARE_PORT         = "hardware-port"
+	PORT_INDEX            = "index"
+	PORT_OPER_STATUS      = "oper_status"
+	PORT_MAC_ADDR         = "mac-address"
+	PORTCHANNEL_TN        = "PORTCHANNEL"
+	LAG_TABLE_TN          = "LAG_TABLE"
+	LAG_MEMBER_TABLE_TN   = "LAG_MEMBER_TABLE"
+	LOOPBACK_INTERFACE_TN = "LOOPBACK_INTERFACE"
 )
 
 type TblData struct {
@@ -185,6 +189,11 @@ var IntfTypeTblMap = map[E_InterfaceType]IntfTblData{
 		stateDb:     TblData{portTN: "PORT_TABLE", keySep: PIPE},
 		CountersHdl: CounterData{OIDTN: "COUNTERS_PORT_NAME_MAP", CountersTN: "COUNTERS", PopulateCounters: populatePortCounters},
 	},
+	IntfTypeLoopback: IntfTblData{
+		cfgDb:   TblData{intfTN: LOOPBACK_INTERFACE_TN, keySep: PIPE},
+		appDb:   TblData{intfTN: "INTF_TABLE", keySep: COLON},
+		stateDb: TblData{intfTN: "INTERFACE_TABLE", keySep: PIPE},
+	},
 }
 
 var dbIdToTblMap = map[db.DBNum][]string{
@@ -217,6 +226,7 @@ const (
 	IntfTypePortChannel E_InterfaceType = 2
 	IntfTypeVlan        E_InterfaceType = 3
 	IntfTypeCpu         E_InterfaceType = 4
+	IntfTypeLoopback    E_InterfaceType = 5
 )
 
 type E_InterfaceSubType int64
@@ -236,10 +246,84 @@ func getIntfTypeByName(name string) (E_InterfaceType, E_InterfaceSubType, error)
 		return IntfTypeVlan, IntfSubTypeUnset, err
 	} else if strings.HasPrefix(name, CPU) {
 		return IntfTypeCpu, IntfSubTypeUnset, err
+	} else if strings.HasPrefix(name, LOOPBACK) {
+		return IntfTypeLoopback, IntfSubTypeUnset, err
 	} else {
 		err = errors.New("Interface name prefix not matched with supported types")
 		return IntfTypeUnset, IntfSubTypeUnset, err
 	}
+}
+
+const (
+	ocIanaTypeEthernet = "iana-if-type:ethernetCsmacd"
+	ocIanaTypeLag      = "iana-if-type:ieee8023adLag"
+	ocIanaTypeVlan     = "iana-if-type:l3ipvlan"
+	ocIanaTypeLoopback = "iana-if-type:softwareLoopback"
+)
+
+func ocIanaTypeFromIntfType(t E_InterfaceType) (string, error) {
+	switch t {
+	case IntfTypeEthernet:
+		return ocIanaTypeEthernet, nil
+	case IntfTypePortChannel:
+		return ocIanaTypeLag, nil
+	case IntfTypeVlan:
+		return ocIanaTypeVlan, nil
+	case IntfTypeLoopback:
+		return ocIanaTypeLoopback, nil
+	default:
+		return "", errors.New("unsupported interface type")
+	}
+}
+
+func normalizeOcIntfType(v string) string {
+	v = strings.TrimSpace(v)
+	if idx := strings.LastIndex(v, ":"); idx >= 0 {
+		v = v[idx+1:]
+	}
+	return v
+}
+
+func validateOcIntfTypeForName(ifName, ocType string) error {
+	intfType, _, err := getIntfTypeByName(ifName)
+	if err != nil {
+		return tlerr.InvalidArgsError{Format: err.Error()}
+	}
+	expected, err := ocIanaTypeFromIntfType(intfType)
+	if err != nil {
+		return tlerr.InvalidArgsError{Format: err.Error()}
+	}
+	if normalizeOcIntfType(ocType) != normalizeOcIntfType(expected) {
+		return tlerr.InvalidArgsError{
+			Format: fmt.Sprintf("type %q does not match interface name %q", ocType, ifName),
+		}
+	}
+	return nil
+}
+
+func ocIntfTypeFromParam(param interface{}) (string, error) {
+	switch v := param.(type) {
+	case string:
+		return v, nil
+	case ocbinds.E_IETFInterfaces_InterfaceType:
+		if v == ocbinds.IETFInterfaces_InterfaceType_UNSET {
+			return "", errors.New("interface type not set")
+		}
+		def := ocbinds.E_IETFInterfaces_InterfaceType.ΛMap(v)["E_IETFInterfaces_InterfaceType"][int64(v)]
+		return def.DefiningModule + ":" + def.Name, nil
+	case fmt.Stringer:
+		return v.String(), nil
+	default:
+		return fmt.Sprint(v), nil
+	}
+}
+
+func intfNameFromXfmrParams(inParams XfmrParams) string {
+	if inParams.key != "" {
+		return inParams.key
+	}
+	pathInfo := NewPathInfo(inParams.uri)
+	return pathInfo.Var("name")
 }
 
 func getIntfsRoot(s *ygot.GoStruct) *ocbinds.OpenconfigInterfaces_Interfaces {
@@ -495,7 +579,11 @@ var intf_table_xfmr TableXfmrFunc = func(inParams XfmrParams) ([]string, error) 
 		return tblList, tlerr.NotSupportedError{AppTag: "invalid-value", Path: "", Format: errStr}
 
 	} else if strings.HasPrefix(targetUriPath, "/openconfig-interfaces:interfaces/interface/config") {
-		tblList = append(tblList, intTbl.cfgDb.portTN)
+		if intfType == IntfTypeLoopback {
+			tblList = append(tblList, intTbl.cfgDb.intfTN)
+		} else {
+			tblList = append(tblList, intTbl.cfgDb.portTN)
+		}
 
 	} else if intfType != IntfTypeEthernet &&
 		strings.HasPrefix(targetUriPath, "/openconfig-interfaces:interfaces/interface/openconfig-if-ethernet:ethernet") {
@@ -514,7 +602,11 @@ var intf_table_xfmr TableXfmrFunc = func(inParams XfmrParams) ([]string, error) 
 	} else if strings.HasPrefix(targetUriPath, "/openconfig-interfaces:interfaces/interface/state") ||
 		strings.HasPrefix(targetUriPath, "/openconfig-interfaces:interfaces/interface/ethernet/state") ||
 		strings.HasPrefix(targetUriPath, "/openconfig-interfaces:interfaces/interface/openconfig-if-ethernet:ethernet/state") {
-		tblList = append(tblList, intTbl.appDb.portTN)
+		if intfType == IntfTypeLoopback {
+			tblList = append(tblList, intTbl.appDb.intfTN)
+		} else {
+			tblList = append(tblList, intTbl.appDb.portTN)
+		}
 	} else if strings.HasPrefix(targetUriPath, "/openconfig-interfaces:interfaces/interface/subinterfaces/subinterface/ipv4/addresses/address/config") ||
 		strings.HasPrefix(targetUriPath, "/openconfig-interfaces:interfaces/interface/subinterfaces/subinterface/openconfig-if-ip:ipv4/addresses/address/config") ||
 		strings.HasPrefix(targetUriPath, "/openconfig-interfaces:interfaces/interface/subinterfaces/subinterface/openconfig-if-ip:ipv6/addresses/address/config") ||
@@ -567,10 +659,18 @@ var intf_table_xfmr TableXfmrFunc = func(inParams XfmrParams) ([]string, error) 
 			tblList = append(tblList, intTbl.cfgDb.portTN)
 		}
 	} else if targetUriPath == "/openconfig-interfaces:interfaces/interface" {
-		tblList = append(tblList, intTbl.cfgDb.portTN)
+		if intfType == IntfTypeLoopback {
+			tblList = append(tblList, intTbl.cfgDb.intfTN)
+		} else {
+			tblList = append(tblList, intTbl.cfgDb.portTN)
+		}
 	} else if strings.HasPrefix(targetUriPath, "/openconfig-interfaces:interfaces/interface") {
 		if inParams.oper != DELETE {
-			tblList = append(tblList, intTbl.cfgDb.portTN)
+			if intfType == IntfTypeLoopback {
+				tblList = append(tblList, intTbl.cfgDb.intfTN)
+			} else {
+				tblList = append(tblList, intTbl.cfgDb.portTN)
+			}
 		}
 	} else {
 		err = errors.New("Invalid URI")
@@ -784,10 +884,6 @@ var YangToDb_intf_name_xfmr FieldXfmrYangToDb = func(inParams XfmrParams) (map[s
 	if strings.HasPrefix(ifName, VLAN) {
 		vlanId := ifName[len("Vlan"):]
 		res_map["vlanid"] = vlanId
-	} else if strings.HasPrefix(ifName, PORTCHANNEL) {
-		res_map["NULL"] = "NULL"
-	} else if strings.HasPrefix(ifName, ETHERNET) {
-		res_map["NULL"] = "NULL"
 	}
 	log.Info("YangToDb_intf_name_xfmr: res_map:", res_map)
 	return res_map, err
@@ -885,6 +981,46 @@ var DbToYang_intf_mtu_xfmr FieldXfmrDbtoYang = func(inParams XfmrParams) (map[st
 		result["mtu"] = mtuVal
 	}
 	return result, err
+}
+
+var YangToDb_intf_type_xfmr FieldXfmrYangToDb = func(inParams XfmrParams) (map[string]string, error) {
+	resMap := make(map[string]string)
+
+	ifName := intfNameFromXfmrParams(inParams)
+	if ifName == "" {
+		return nil, tlerr.InvalidArgsError{Format: "interface name missing"}
+	}
+
+	if inParams.oper == DELETE {
+		return resMap, nil
+	}
+
+	ocType, err := ocIntfTypeFromParam(inParams.param)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateOcIntfTypeForName(ifName, ocType); err != nil {
+		return nil, err
+	}
+	return resMap, nil
+}
+
+var DbToYang_intf_type_xfmr FieldXfmrDbtoYang = func(inParams XfmrParams) (map[string]interface{}, error) {
+	result := make(map[string]interface{})
+
+	ifName := intfNameFromXfmrParams(inParams)
+	intfType, _, ierr := getIntfTypeByName(ifName)
+	if intfType == IntfTypeUnset || ierr != nil {
+		log.Info("DbToYang_intf_type_xfmr - Invalid interface type IntfTypeUnset")
+		return result, errors.New("Invalid interface type IntfTypeUnset")
+	}
+
+	ocType, err := ocIanaTypeFromIntfType(intfType)
+	if err != nil {
+		return result, err
+	}
+	result["type"] = ocType
+	return result, nil
 }
 
 // YangToDb_intf_eth_port_config_xfmr handles port-speed, auto-neg, and aggregate-id config.
