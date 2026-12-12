@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import posixpath
+import shlex
 import shutil
 import socket
 import subprocess
@@ -28,6 +29,9 @@ def main():
         Path(p).absolute() for p in sys.argv[1:9]
     ]
     initialize = sys.argv[9] == "1"
+    native_auth = len(sys.argv) > 10 and sys.argv[10] == "1"
+    if native_auth and (os.geteuid() != 0 or not Path("/.dockerenv").exists()):
+        raise RuntimeError("Native authentication tests require an isolated root Docker container")
     # AF_UNIX limits the endpoint length; Bazel's default test directory can
     # already exceed that limit. The private directory is removed in all paths.
     with tempfile.TemporaryDirectory(prefix="mgmt-go-", dir="/tmp") as temporary:
@@ -61,6 +65,17 @@ def main():
             "CVL_CFG_FILE": str(runtime / "usr/sbin/cvl_cfg.json"),
             "YANG_MODELS_PATH": str(runtime / "usr/models/yang"),
         })
+        # Tests that launch extra Redis processes use the same declared runtime.
+        binaries = root / "bin"
+        binaries.mkdir()
+        launcher = binaries / "redis-server"
+        launcher.write_text("#!/bin/sh\nexec " + " ".join(shlex.quote(str(p)) for p in [
+            loader, "--library-path", libpath, runtime / "usr/bin/redis-server",
+        ]) + ' "$@"\n')
+        launcher.chmod(0o755)
+        environment["PATH"] = str(binaries) + os.pathsep + environment.get("PATH", "")
+        if native_auth:
+            environment["SWSS_AUTH_TEST_CONTAINER"] = "1"
         # Each suite has independent databases and process lifetime.
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
@@ -80,6 +95,7 @@ def main():
                 str(loader), "--library-path", libpath, str(redis),
                 "--bind", "127.0.0.1", "--port", str(port),
                 "--unixsocket", unix_socket, "--save", "", "--appendonly", "no",
+                "--notify-keyspace-events", "AKE",
                 "--databases", "32", "--dir", str(root),
             ], stdout=log, stderr=subprocess.STDOUT)
             try:

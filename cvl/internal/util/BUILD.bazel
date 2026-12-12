@@ -1,3 +1,4 @@
+load("//tools/bazel:redis_test.bzl", "redis_go_test")
 load("@io_bazel_rules_go//go:def.bzl", "go_library")
 
 go_library(
@@ -11,8 +12,22 @@ go_library(
     importpath = "github.com/Azure/sonic-mgmt-common/cvl/internal/util",
     visibility = ["//cvl:__subpackages__"],
     deps = [
+        "//redisconn",
         "@com_github_redis_go_redis_v9//:go-redis",
         "@com_github_golang_glog//:glog",
         "@com_github_workiva_go_datastructures//set",
+    ],
+)
+
+redis_go_test(
+    name = "util_auth_test",
+    srcs = ["redis_auth_test.go"],
+    embed = [":util"],
+    initialize = False,
+    native_auth = True,
+    tags = ["exclusive"],
+    deps = [
+        "//internal/nativeconn",
+        "@com_github_redis_go_redis_v9//:go-redis",
     ],
 )

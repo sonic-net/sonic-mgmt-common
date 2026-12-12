@@ -1,0 +1,20 @@
+load("@io_bazel_rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "nativeconn",
+    testonly = True,
+    srcs = [
+        "existing_transport.go",
+        "fixture.go",
+        "redis_clients.go",
+    ],
+    importpath = "github.com/Azure/sonic-mgmt-common/internal/nativeconn",
+    visibility = [
+        "//cvl/internal/util:__pkg__",
+        "//translib/db:__pkg__",
+    ],
+    deps = [
+        "//redisconn",
+        "@com_github_redis_go_redis_v9//:go-redis",
+    ],
+)

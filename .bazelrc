@@ -4,6 +4,7 @@ common --lockfile_mode=update
 build --incompatible_strict_action_env
 build --enable_platform_specific_config
 build --platforms=@sonic_build_infra//platforms:x86_64_trixie
+build --host_platform=@sonic_build_infra//platforms:x86_64_trixie
 build --compilation_mode=opt
 test --test_output=errors
 build:xfmr --//:include_test_models

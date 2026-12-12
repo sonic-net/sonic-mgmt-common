@@ -66,6 +66,20 @@ stages:
             target/python-wheels/trixie/sonic_yang_models*.whl
       displayName: "Download sonic buildimage"
 
+    - task: DownloadPipelineArtifact@2
+      inputs:
+        source: specific
+        project: build
+        pipeline: '9'
+        runVersion: latestFromBranch
+        runBranch: refs/heads/master
+        artifact: sonic-swss-common-trixie
+        patterns: |
+          libswsscommon_*.deb
+          libswsscommon-dev_*.deb
+        targetPath: $(Pipeline.Workspace)/target/debs/trixie
+      displayName: "Download swss-common Trixie packages"
+
     - script: |
         # REDIS
         sudo apt-get update
@@ -73,6 +87,7 @@ stages:
         sudo sed -ri 's/^# unixsocket/unixsocket/' /etc/redis/redis.conf
         sudo sed -ri 's/^unixsocketperm .../unixsocketperm 777/' /etc/redis/redis.conf
         sudo sed -ri 's/redis-server.sock/redis.sock/' /etc/redis/redis.conf
+        sudo sed -ri 's/^notify-keyspace-events .*/notify-keyspace-events AKE/' /etc/redis/redis.conf
         sudo service redis-server start
 
         # LIBPCRE3 (not in Trixie repos, required by libyang 1.0.73)
@@ -87,6 +102,13 @@ stages:
         # LIBYANG
         sudo dpkg -i ../target/debs/trixie/libyang3_*.deb \
                      ../target/debs/trixie/libyang-dev_3*.deb
+
+        # Install the missing libnl runtime through apt so it matches the builder.
+        sudo apt-get install -y libnl-nf-3-200
+
+        # Native Redis binding headers and library must match the selected source.
+        sudo dpkg -i ../target/debs/trixie/libswsscommon_*.deb \
+                     ../target/debs/trixie/libswsscommon-dev_*.deb
       displayName: "Install dependency"
 
     - script: |
@@ -97,6 +119,24 @@ stages:
         ls -l
         INCLUDE_TEST_MODELS=y dpkg-buildpackage -rfakeroot -us -uc -b -j$(nproc) && cp ../*.deb .
       displayName: "Build"
+
+    - script: |
+        set -euo pipefail
+        auth_log=$(mktemp)
+        trap 'rm -f "$auth_log"' EXIT
+        run_auth_tests() {
+          sudo env SWSS_AUTH_TEST_CONTAINER=1 GOTOOLCHAIN=local \
+            /usr/local/go/bin/go test -mod=vendor -p 1 -count=1 "$@" \
+            -run '^TestNativeRedisClient$' -v ./cvl/internal/util ./translib/db | tee "$auth_log"
+          if grep -q -- '--- SKIP:' "$auth_log" || \
+             [ "$(grep -c '^--- PASS: TestNativeRedisClient (' "$auth_log")" -ne 2 ]; then
+            echo "Expected both Redis authentication suites to pass with zero skips." >&2
+            return 1
+          fi
+        }
+        run_auth_tests
+        run_auth_tests -race
+      displayName: "Redis authentication tests"
 
     - publish: $(System.DefaultWorkingDirectory)/
       artifact: sonic-mgmt-common

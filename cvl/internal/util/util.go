@@ -74,6 +74,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/Azure/sonic-mgmt-common/redisconn"
 	set "github.com/Workiva/go-datastructures/set"
 	log "github.com/golang/glog"
 	"github.com/redis/go-redis/v9"
@@ -741,6 +742,7 @@ func getRedisOptions(dbName string) *redis.Options {
 	opt.Addr = dbAddr
 	opt.Password = GetDbPassword(dbName)
 	opt.DB = GetDbId(dbName)
+	redisconn.ConfigureUnixAuth(&opt)
 
 	return &opt
 }
