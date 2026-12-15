@@ -247,6 +247,17 @@ module sonic-spanning-tree {
                         enum point-to-point;
                     }
                 }
+
+                leaf rstp_link_type {
+                    must "../../../STP/STP_LIST[keyleaf='GLOBAL']/mode = 'rpvst' or ../../../STP/STP_LIST[keyleaf='GLOBAL']/mode = 'rstp'" {
+                        error-message "Configuration allowed in RPVST or RSTP mode only";
+                    }
+                    type enumeration {
+                        enum auto;
+                        enum shared;
+                        enum point-to-point;
+                    }
+                }
             }
         }
     }

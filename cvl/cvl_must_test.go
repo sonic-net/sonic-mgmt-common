@@ -546,6 +546,272 @@ func TestValidateEditConfig_MustExp_Non_Key_As_Predicate_Negative(t *testing.T) 
 	})
 }
 
+func TestValidateEditConfig_MustExp_Count_Update_Existing_Entry_Positive(t *testing.T) {
+	setupTestData(t, map[string]interface{}{
+		"VLAN": map[string]interface{}{
+			"Vlan201": map[string]interface{}{
+				"vlanid": "201",
+			},
+		},
+		"VXLAN_TUNNEL": map[string]interface{}{
+			"tun1": map[string]interface{}{
+				"src_ip": "10.10.1.2",
+			},
+		},
+		"VXLAN_TUNNEL_MAP": map[string]interface{}{
+			"tun1|vmap1": map[string]interface{}{
+				"vlan": "Vlan201",
+				"vni":  "300",
+			},
+		},
+	})
+
+	//Update the entry with its own VNI
+	cfgData := []cmn.CVLEditConfigData{
+		cmn.CVLEditConfigData{
+			cmn.VALIDATE_ALL,
+			cmn.OP_UPDATE,
+			"VXLAN_TUNNEL_MAP|tun1|vmap1",
+			map[string]string{
+				"vni": "300",
+			},
+			false,
+		},
+	}
+
+	verifyValidateEditConfig(t, cfgData, Success)
+}
+
+func TestValidateEditConfig_MustExp_Count_Update_Existing_Entry_Negative(t *testing.T) {
+	setupTestData(t, map[string]interface{}{
+		"VLAN": map[string]interface{}{
+			"Vlan201": map[string]interface{}{
+				"vlanid": "201",
+			},
+			"Vlan202": map[string]interface{}{
+				"vlanid": "202",
+			},
+		},
+		"VXLAN_TUNNEL": map[string]interface{}{
+			"tun1": map[string]interface{}{
+				"src_ip": "10.10.1.2",
+			},
+		},
+		"VXLAN_TUNNEL_MAP": map[string]interface{}{
+			"tun1|vmap1": map[string]interface{}{
+				"vlan": "Vlan201",
+				"vni":  "300",
+			},
+			"tun1|vmap2": map[string]interface{}{
+				"vlan": "Vlan202",
+				"vni":  "301",
+			},
+		},
+	})
+
+	//Update the entry with the VNI of another entry
+	cfgData := []cmn.CVLEditConfigData{
+		cmn.CVLEditConfigData{
+			cmn.VALIDATE_ALL,
+			cmn.OP_UPDATE,
+			"VXLAN_TUNNEL_MAP|tun1|vmap2",
+			map[string]string{
+				"vni": "300",
+			},
+			false,
+		},
+	}
+
+	verifyValidateEditConfig(t, cfgData, CVLErrorInfo{
+		ErrCode:   CVL_SEMANTIC_ERROR,
+		TableName: "VXLAN_TUNNEL_MAP",
+		Keys:      []string{"tun1", "vmap2"},
+		Field:     "vni",
+		Value:     "300",
+		Msg:       mustExpressionErrMessage,
+		ErrAppTag: "not-unique-vni",
+	})
+}
+
+// The vni must reads a leaf present only in the DB entry, and the vlan
+// must counts the updated entry, which must appear once in the YANG tree.
+func TestValidateEditConfig_MustExp_Update_Merges_Db_Only_Leaf_Positive(t *testing.T) {
+	setupTestData(t, map[string]interface{}{
+		"VLAN": map[string]interface{}{
+			"Vlan201": map[string]interface{}{
+				"vlanid": "201",
+			},
+			"Vlan202": map[string]interface{}{
+				"vlanid": "202",
+			},
+		},
+		"VXLAN_TUNNEL": map[string]interface{}{
+			"tun1": map[string]interface{}{
+				"src_ip": "10.10.1.2",
+			},
+		},
+		"VXLAN_TUNNEL_MAP": map[string]interface{}{
+			"tun1|vmap1": map[string]interface{}{
+				"vlan": "Vlan201",
+				"vni":  "300",
+			},
+		},
+	})
+
+	//Move the entry to another VLAN, VNI comes from DB
+	cfgData := []cmn.CVLEditConfigData{
+		cmn.CVLEditConfigData{
+			cmn.VALIDATE_ALL,
+			cmn.OP_UPDATE,
+			"VXLAN_TUNNEL_MAP|tun1|vmap1",
+			map[string]string{
+				"vlan": "Vlan202",
+			},
+			false,
+		},
+	}
+
+	verifyValidateEditConfig(t, cfgData, Success)
+}
+
+func TestValidateEditConfig_MustExp_Count_Create_Same_Vni_In_Request_Negative(t *testing.T) {
+	setupTestData(t, map[string]interface{}{
+		"VLAN": map[string]interface{}{
+			"Vlan201": map[string]interface{}{
+				"vlanid": "201",
+			},
+			"Vlan202": map[string]interface{}{
+				"vlanid": "202",
+			},
+		},
+		"VXLAN_TUNNEL": map[string]interface{}{
+			"tun1": map[string]interface{}{
+				"src_ip": "10.10.1.2",
+			},
+		},
+	})
+
+	//Create two entries with the same VNI in one request
+	cfgData := []cmn.CVLEditConfigData{
+		cmn.CVLEditConfigData{
+			cmn.VALIDATE_ALL,
+			cmn.OP_CREATE,
+			"VXLAN_TUNNEL_MAP|tun1|vmap1",
+			map[string]string{
+				"vlan": "Vlan201",
+				"vni":  "300",
+			},
+			false,
+		},
+		cmn.CVLEditConfigData{
+			cmn.VALIDATE_ALL,
+			cmn.OP_CREATE,
+			"VXLAN_TUNNEL_MAP|tun1|vmap2",
+			map[string]string{
+				"vlan": "Vlan202",
+				"vni":  "300",
+			},
+			false,
+		},
+	}
+
+	verifyValidateEditConfig(t, cfgData, CVLErrorInfo{
+		ErrCode:   CVL_SEMANTIC_ERROR,
+		TableName: "VXLAN_TUNNEL_MAP",
+		Keys:      []string{"tun1", "vmap1"},
+		Field:     "vni",
+		Value:     "300",
+		Msg:       mustExpressionErrMessage,
+		ErrAppTag: "not-unique-vni",
+	})
+}
+
+// A field-level DELETE removes the ifname leaf from the YANG tree but leaves
+// the DB row. The DB row must not be counted again, or the new entry's ifname
+// looks like a duplicate.
+func TestValidateEditConfig_MustExp_Count_Field_Delete_Positive(t *testing.T) {
+	setupTestData(t, map[string]interface{}{
+		"EVPN_ETHERNET_SEGMENT": map[string]interface{}{
+			"es1": map[string]interface{}{
+				"ifname": "Ethernet0",
+			},
+		},
+	})
+
+	//Remove ifname from es1 and create es2 on that port, in one request
+	cfgData := []cmn.CVLEditConfigData{
+		cmn.CVLEditConfigData{
+			cmn.VALIDATE_ALL,
+			cmn.OP_DELETE,
+			"EVPN_ETHERNET_SEGMENT|es1",
+			map[string]string{
+				"ifname": "",
+			},
+			false,
+		},
+		cmn.CVLEditConfigData{
+			cmn.VALIDATE_ALL,
+			cmn.OP_CREATE,
+			"EVPN_ETHERNET_SEGMENT|es2",
+			map[string]string{
+				"ifname": "Ethernet0",
+			},
+			false,
+		},
+	}
+
+	verifyValidateEditConfig(t, cfgData, Success)
+}
+
+// A whole-entry DELETE removes the entry from the YANG tree once validated,
+// so a later CREATE in the same request can reuse its vni.
+func TestValidateEditConfig_MustExp_Count_Entry_Delete_Positive(t *testing.T) {
+	setupTestData(t, map[string]interface{}{
+		"VLAN": map[string]interface{}{
+			"Vlan201": map[string]interface{}{
+				"vlanid": "201",
+			},
+			"Vlan202": map[string]interface{}{
+				"vlanid": "202",
+			},
+		},
+		"VXLAN_TUNNEL": map[string]interface{}{
+			"tun1": map[string]interface{}{
+				"src_ip": "10.10.1.2",
+			},
+		},
+		"VXLAN_TUNNEL_MAP": map[string]interface{}{
+			"tun1|vmap1": map[string]interface{}{
+				"vlan": "Vlan201",
+				"vni":  "300",
+			},
+		},
+	})
+
+	//Delete vmap1 and create vmap2 with its vni, in one request
+	cfgData := []cmn.CVLEditConfigData{
+		cmn.CVLEditConfigData{
+			cmn.VALIDATE_ALL,
+			cmn.OP_DELETE,
+			"VXLAN_TUNNEL_MAP|tun1|vmap1",
+			map[string]string{},
+			false,
+		},
+		cmn.CVLEditConfigData{
+			cmn.VALIDATE_ALL,
+			cmn.OP_CREATE,
+			"VXLAN_TUNNEL_MAP|tun1|vmap2",
+			map[string]string{
+				"vlan": "Vlan202",
+				"vni":  "300",
+			},
+			false,
+		},
+	}
+
+	verifyValidateEditConfig(t, cfgData, Success)
+}
+
 func TestValidateEditConfig_MustExp_Non_Key_As_Predicate_In_External_Table_Positive(t *testing.T) {
 	setupTestData(t, map[string]interface{}{
 		"VLAN": map[string]interface{}{
@@ -756,5 +1022,46 @@ func TestValidateEditConfig_MustExp_Parenthesized_Or_In_Predicate_Negative(t *te
 		Msg:              mustExpressionErrMessage,
 		ConstraintErrMsg: "Port can be untagged or priority-tagged in at most one VLAN.",
 		ErrAppTag:        "vlan-member-multiple-pvid",
+	})
+}
+
+func TestValidateEditConfig_Must_Or_Repeated_Filtered_Path(t *testing.T) {
+	rstpLinkType := func(tt *testing.T, mode string) CVLErrorInfo {
+		setupTestData(tt, map[string]interface{}{
+			"STP": map[string]interface{}{
+				"GLOBAL": map[string]interface{}{
+					"mode": mode,
+				},
+			},
+		})
+
+		c := NewTestSession(tt)
+		res, _ := c.ValidateEditConfig([]CVLEditConfigData{{
+			VType: VALIDATE_ALL,
+			VOp:   OP_CREATE,
+			Key:   "STP_PORT|StpIntf20",
+			Data: map[string]string{
+				"enabled":        "true",
+				"rstp_link_type": "shared",
+			}}})
+		return res
+	}
+
+	t.Run("first_branch_matches", func(tt *testing.T) {
+		verifyErr(tt, rstpLinkType(tt, "rpvst"), Success)
+	})
+
+	t.Run("second_branch_matches", func(tt *testing.T) {
+		verifyErr(tt, rstpLinkType(tt, "rstp"), Success)
+	})
+
+	t.Run("no_branch_matches", func(tt *testing.T) {
+		verifyErr(tt, rstpLinkType(tt, "pvst"), CVLErrorInfo{
+			ErrCode:          CVL_SEMANTIC_ERROR,
+			TableName:        "STP_PORT",
+			Field:            "rstp_link_type",
+			Msg:              mustExpressionErrMessage,
+			ConstraintErrMsg: "Configuration allowed in RPVST or RSTP mode only",
+		})
 	})
 }
