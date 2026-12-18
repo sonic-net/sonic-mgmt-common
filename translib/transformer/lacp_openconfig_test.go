@@ -165,26 +165,36 @@ func expectSetFailure(url, payload string) func(*testing.T) {
 	}
 }
 
-// Test_openconfig_lacp_config_lacp_mode_not_supported verifies that config/lacp-mode
-// is rejected and PORTCHANNEL.active is not written.
-func Test_openconfig_lacp_config_lacp_mode_not_supported(t *testing.T) {
+// Test_openconfig_lacp_config_lacp_mode covers SET and GET of config/lacp-mode, which
+// maps to PORTCHANNEL active in CONFIG_DB.
+func Test_openconfig_lacp_config_lacp_mode(t *testing.T) {
 	const pcName = "PortChannel116"
 	lacpModeURL := "/openconfig-lacp:lacp/interfaces/interface[name=" + pcName + "]/config/lacp-mode"
 
-	t.Log("\n\n+++++++++++++ LACP CONFIG LACP-MODE NOT SUPPORTED ++++++++++++")
+	t.Log("\n\n+++++++++++++ LACP CONFIG LACP-MODE ++++++++++++")
 	loadLacpPortChannel(pcName)
 	defer unloadLacpPortChannel(pcName)
 
-	t.Run("SET lacp-mode PASSIVE", expectSetFailure(lacpModeURL,
-		`{"openconfig-lacp:lacp-mode": "PASSIVE"}`))
+	t.Run("GET lacp-mode default ACTIVE", processGetRequest(lacpModeURL, nil,
+		"{\"openconfig-lacp:lacp-mode\": \"ACTIVE\"}", false))
 
-	if got := portChannelField(t, pcName, "active"); got != "" {
-		t.Fatalf("Expected PORTCHANNEL.active to stay unset, got %q", got)
+	t.Run("SET lacp-mode PASSIVE", processSetRequest(lacpModeURL,
+		`{"openconfig-lacp:lacp-mode": "PASSIVE"}`, "PATCH", false, nil))
+	if got := portChannelField(t, pcName, "active"); got != "false" {
+		t.Fatalf("Expected PORTCHANNEL.active=false, got %q", got)
+	}
+	t.Run("GET lacp-mode PASSIVE", processGetRequest(lacpModeURL, nil,
+		"{\"openconfig-lacp:lacp-mode\": \"PASSIVE\"}", false))
+
+	t.Run("SET lacp-mode ACTIVE", processSetRequest(lacpModeURL,
+		`{"openconfig-lacp:lacp-mode": "ACTIVE"}`, "PATCH", false, nil))
+	if got := portChannelField(t, pcName, "active"); got != "true" {
+		t.Fatalf("Expected PORTCHANNEL.active=true, got %q", got)
 	}
 }
 
 // Test_openconfig_lacp_config_fallback_set verifies that SET of config/fallback writes
-// only PORTCHANNEL.fallback.
+// PORTCHANNEL.fallback, and the default fallback_timeout when none is configured.
 func Test_openconfig_lacp_config_fallback_set(t *testing.T) {
 	const pcName = "PortChannel117"
 	fallbackURL := "/openconfig-lacp:lacp/interfaces/interface[name=" + pcName + "]/config/fallback"
@@ -199,8 +209,8 @@ func Test_openconfig_lacp_config_fallback_set(t *testing.T) {
 	if got := portChannelField(t, pcName, "fallback"); got != "true" {
 		t.Fatalf("Expected PORTCHANNEL.fallback=true, got %q", got)
 	}
-	if got := portChannelField(t, pcName, "fallback_timeout"); got != "" {
-		t.Fatalf("Expected PORTCHANNEL.fallback_timeout to stay unset, got %q", got)
+	if got := portChannelField(t, pcName, "fallback_timeout"); got != "90" {
+		t.Fatalf("Expected PORTCHANNEL.fallback_timeout=90, got %q", got)
 	}
 
 	t.Run("SET fallback false", processSetRequest(fallbackURL,
@@ -209,25 +219,70 @@ func Test_openconfig_lacp_config_fallback_set(t *testing.T) {
 	if got := portChannelField(t, pcName, "fallback"); got != "false" {
 		t.Fatalf("Expected PORTCHANNEL.fallback=false, got %q", got)
 	}
+	if got := portChannelField(t, pcName, "fallback_timeout"); got != "90" {
+		t.Fatalf("Expected PORTCHANNEL.fallback_timeout to stay 90, got %q", got)
+	}
 }
 
-// Test_openconfig_lacp_config_fallback_timeout_not_supported verifies that
-// config/fallback-timeout is rejected and PORTCHANNEL.fallback_timeout is not written.
-func Test_openconfig_lacp_config_fallback_timeout_not_supported(t *testing.T) {
+// Test_openconfig_lacp_config_fallback_timeout covers SET and GET of
+// config/fallback-timeout. A timeout can only be set while fallback is enabled,
+// and disabling fallback keeps the configured timeout for when it is re-enabled.
+func Test_openconfig_lacp_config_fallback_timeout(t *testing.T) {
 	const pcName = "PortChannel118"
 	base := "/openconfig-lacp:lacp/interfaces/interface[name=" + pcName + "]/config"
 
-	t.Log("\n\n+++++++++++++ LACP CONFIG FALLBACK-TIMEOUT NOT SUPPORTED ++++++++++++")
+	t.Log("\n\n+++++++++++++ LACP CONFIG FALLBACK-TIMEOUT ++++++++++++")
 	loadLacpPortChannel(pcName)
 	defer unloadLacpPortChannel(pcName)
 
-	t.Run("SET fallback-timeout", expectSetFailure(base+"/fallback-timeout",
+	t.Run("SET fallback-timeout without fallback", expectSetFailure(base+"/fallback-timeout",
 		`{"openconfig-lacp:fallback-timeout": 120}`))
-	t.Run("SET fallback + fallback-timeout", expectSetFailure(base,
-		`{"openconfig-lacp:config": {"fallback": true, "fallback-timeout": 120}}`))
-
+	t.Run("SET fallback false + fallback-timeout", expectSetFailure(base,
+		`{"openconfig-lacp:config": {"fallback": false, "fallback-timeout": 120}}`))
 	if got := portChannelField(t, pcName, "fallback_timeout"); got != "" {
 		t.Fatalf("Expected PORTCHANNEL.fallback_timeout to stay unset, got %q", got)
+	}
+
+	t.Run("SET fallback + fallback-timeout", processSetRequest(base,
+		`{"openconfig-lacp:config": {"fallback": true, "fallback-timeout": 120}}`, "PATCH", false, nil))
+	if got := portChannelField(t, pcName, "fallback"); got != "true" {
+		t.Fatalf("Expected PORTCHANNEL.fallback=true, got %q", got)
+	}
+	if got := portChannelField(t, pcName, "fallback_timeout"); got != "120" {
+		t.Fatalf("Expected PORTCHANNEL.fallback_timeout=120, got %q", got)
+	}
+	t.Run("GET fallback-timeout 120", processGetRequest(base+"/fallback-timeout", nil,
+		"{\"openconfig-lacp:fallback-timeout\": 120}", false))
+
+	t.Run("SET fallback-timeout 30", processSetRequest(base+"/fallback-timeout",
+		`{"openconfig-lacp:fallback-timeout": 30}`, "PATCH", false, nil))
+	if got := portChannelField(t, pcName, "fallback_timeout"); got != "30" {
+		t.Fatalf("Expected PORTCHANNEL.fallback_timeout=30, got %q", got)
+	}
+
+	t.Run("SET fallback-timeout out of range", expectSetFailure(base+"/fallback-timeout",
+		`{"openconfig-lacp:fallback-timeout": 301}`))
+	if got := portChannelField(t, pcName, "fallback_timeout"); got != "30" {
+		t.Fatalf("Expected PORTCHANNEL.fallback_timeout to stay 30, got %q", got)
+	}
+
+	t.Run("SET fallback false", processSetRequest(base+"/fallback",
+		`{"openconfig-lacp:fallback": false}`, "PATCH", false, nil))
+	if got := portChannelField(t, pcName, "fallback"); got != "false" {
+		t.Fatalf("Expected PORTCHANNEL.fallback=false, got %q", got)
+	}
+	if got := portChannelField(t, pcName, "fallback_timeout"); got != "30" {
+		t.Fatalf("Expected PORTCHANNEL.fallback_timeout to stay 30, got %q", got)
+	}
+	t.Run("GET retained fallback-timeout", processGetRequest(base+"/fallback-timeout", nil,
+		"{\"openconfig-lacp:fallback-timeout\": 30}", false))
+	t.Run("SET fallback-timeout while fallback disabled", expectSetFailure(base+"/fallback-timeout",
+		`{"openconfig-lacp:fallback-timeout": 60}`))
+
+	t.Run("SET fallback true keeps timeout", processSetRequest(base+"/fallback",
+		`{"openconfig-lacp:fallback": true}`, "PATCH", false, nil))
+	if got := portChannelField(t, pcName, "fallback_timeout"); got != "30" {
+		t.Fatalf("Expected PORTCHANNEL.fallback_timeout to stay 30, got %q", got)
 	}
 }
 

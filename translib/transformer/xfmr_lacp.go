@@ -35,8 +35,12 @@ import (
 
 var (
 	/* The set of fields in the PORTCHANNEL table controlled by openconfig-lacp */
-	PortChanFlds = [...]string{"system_mac", "fast_rate", "fallback"}
+	PortChanFlds = [...]string{"system_mac", "fast_rate", "active", "fallback", "fallback_timeout"}
 )
+
+/* Number of seconds a PortChannel waits for LACP PDUs before falling back to a
+ * single active member, when fallback is enabled without an explicit timeout. */
+const defaultFallbackTimeout uint16 = 90
 
 func init() {
 	XlateFuncBind("YangToDb_lacp_config_xfmr", YangToDb_lacp_config_xfmr)
@@ -90,9 +94,11 @@ func getLacpInterfaceConfigInfo(inParams XfmrParams, ifKey string) (map[string]d
 	prtInst := (*inParams.dbDataMap)[db.ConfigDB][PORTCHANNEL_TN][ifKey]
 	infoMap[ifKey] = db.Value{
 		Field: map[string]string{
-			"interval":      prtInst.Field["fast_rate"],
-			"system-id-mac": prtInst.Field["system_mac"],
-			"fallback":      prtInst.Field["fallback"],
+			"interval":         prtInst.Field["fast_rate"],
+			"lacp-mode":        prtInst.Field["active"],
+			"system-id-mac":    prtInst.Field["system_mac"],
+			"fallback":         prtInst.Field["fallback"],
+			"fallback-timeout": prtInst.Field["fallback_timeout"],
 		},
 	}
 	return infoMap, nil
@@ -105,11 +111,12 @@ func getLacpInterfaceStateInfo(inParams XfmrParams, ifKey string) (map[string]db
 
 	infoMap[ifKey] = db.Value{
 		Field: map[string]string{
-			"interval":        prtInst.Field["runner.fast_rate"],
-			"lacp-mode":       prtInst.Field["runner.active"],
-			"system-id-mac":   prtInst.Field["team_device.ifinfo.dev_addr"],
-			"system-priority": prtInst.Field["runner.sys_prio"],
-			"fallback":        prtInst.Field["runner.fallback"],
+			"interval":         prtInst.Field["runner.fast_rate"],
+			"lacp-mode":        prtInst.Field["runner.active"],
+			"system-id-mac":    prtInst.Field["team_device.ifinfo.dev_addr"],
+			"system-priority":  prtInst.Field["runner.sys_prio"],
+			"fallback":         prtInst.Field["runner.fallback"],
+			"fallback-timeout": prtInst.Field["runner.fallback_timeout"],
 		},
 	}
 	return infoMap, nil
@@ -128,6 +135,24 @@ func prepareFallbackVal(infoMap map[string]db.Value, ifKey string) *bool {
 		log.V(3).Infof("Return default fallback mode value false for %v. ", ifKey)
 		return &defaultFbVal
 	}
+}
+
+/* prepareFallbackTimeoutVal returns the fallback timeout, or nil when it is not
+ * set. teamd reports 0 while fallback is disabled. */
+func prepareFallbackTimeoutVal(infoMap map[string]db.Value, ifKey string) *uint16 {
+	fbt, err := strconv.ParseUint(infoMap[ifKey].Field["fallback-timeout"], 10, 16)
+	if err != nil || fbt == 0 {
+		return nil
+	}
+	val := uint16(fbt)
+	return &val
+}
+
+func prepareLacpModeVal(infoMap map[string]db.Value, ifKey string) ocbinds.E_OpenconfigLacp_LacpActivityType {
+	if infoMap[ifKey].Field["lacp-mode"] == "false" {
+		return ocbinds.OpenconfigLacp_LacpActivityType_PASSIVE
+	}
+	return ocbinds.OpenconfigLacp_LacpActivityType_ACTIVE
 }
 
 /* lacpMemberCounterField returns the teamd LACP counter from STATE_DB. Legacy teamd
@@ -210,6 +235,7 @@ func _fillLacpInterfaceConfig(ifKey string, infoMap map[string]db.Value,
 	if infoMap[ifKey].Field["interval"] == "true" {
 		configObj.Interval = ocbinds.OpenconfigLacp_LacpPeriodType_FAST
 	}
+	configObj.LacpMode = prepareLacpModeVal(infoMap, ifKey)
 
 	sim, ok := infoMap[ifKey].Field["system-id-mac"]
 	if ok && sim != "" {
@@ -217,6 +243,7 @@ func _fillLacpInterfaceConfig(ifKey string, infoMap map[string]db.Value,
 	}
 
 	configObj.Fallback = prepareFallbackVal(infoMap, ifKey)
+	configObj.FallbackTimeout = prepareFallbackTimeoutVal(infoMap, ifKey)
 
 	return nil
 }
@@ -236,10 +263,7 @@ func _fillLacpInterfaceState(ifKey string, infoMap map[string]db.Value, targetUr
 		if infoMap[ifKey].Field["interval"] == "true" {
 			stateObj.Interval = ocbinds.OpenconfigLacp_LacpPeriodType_FAST
 		}
-		stateObj.LacpMode = ocbinds.OpenconfigLacp_LacpActivityType_ACTIVE
-		if infoMap[ifKey].Field["lacp-mode"] == "false" {
-			stateObj.LacpMode = ocbinds.OpenconfigLacp_LacpActivityType_PASSIVE
-		}
+		stateObj.LacpMode = prepareLacpModeVal(infoMap, ifKey)
 		sim := infoMap[ifKey].Field["system-id-mac"]
 		if sim != "" {
 			stateObj.SystemIdMac = &sim
@@ -250,6 +274,7 @@ func _fillLacpInterfaceState(ifKey string, infoMap map[string]db.Value, targetUr
 			stateObj.SystemPriority = &usp
 		}
 		stateObj.Fallback = prepareFallbackVal(infoMap, ifKey)
+		stateObj.FallbackTimeout = prepareFallbackTimeoutVal(infoMap, ifKey)
 	case "/openconfig-lacp:lacp/interfaces/interface/state/name":
 		stateObj.Name = &ifKey
 	case "/openconfig-lacp:lacp/interfaces/interface/state/interval":
@@ -258,10 +283,7 @@ func _fillLacpInterfaceState(ifKey string, infoMap map[string]db.Value, targetUr
 			stateObj.Interval = ocbinds.OpenconfigLacp_LacpPeriodType_FAST
 		}
 	case "/openconfig-lacp:lacp/interfaces/interface/state/lacp-mode":
-		stateObj.LacpMode = ocbinds.OpenconfigLacp_LacpActivityType_ACTIVE
-		if infoMap[ifKey].Field["lacp-mode"] == "false" {
-			stateObj.LacpMode = ocbinds.OpenconfigLacp_LacpActivityType_PASSIVE
-		}
+		stateObj.LacpMode = prepareLacpModeVal(infoMap, ifKey)
 	case "/openconfig-lacp:lacp/interfaces/interface/state/system-id-mac":
 		sim := infoMap[ifKey].Field["system-id-mac"]
 		stateObj.SystemIdMac = &sim
@@ -274,6 +296,8 @@ func _fillLacpInterfaceState(ifKey string, infoMap map[string]db.Value, targetUr
 		stateObj.SystemPriority = &usp
 	case "/openconfig-lacp:lacp/interfaces/interface/state/fallback":
 		stateObj.Fallback = prepareFallbackVal(infoMap, ifKey)
+	case "/openconfig-lacp:lacp/interfaces/interface/state/fallback-timeout":
+		stateObj.FallbackTimeout = prepareFallbackTimeoutVal(infoMap, ifKey)
 	default:
 		log.V(3).Infof("Unsupported path; name=%s path=%s", ifKey, targetUriPath)
 		return tlerr.InvalidArgsError{Format: "unsupported path"}
@@ -887,6 +911,58 @@ var Subscribe_lacp_intfs_xfmr SubTreeXfmrSubscribe = func(inParams XfmrSubscInPa
 	return result, nil
 }
 
+/* resolveFallbackTimeout validates a fallback / fallback-timeout request against the
+ * PortChannel configuration already committed to ConfigDB.  It returns the value to
+ * write to the fallback_timeout field; an empty value means the request carries
+ * nothing to write for this field. */
+func resolveFallbackTimeout(inParams XfmrParams, ifName string, fallback *bool,
+	fallbackTimeout *uint16) (string, error) {
+
+	if fallback == nil && fallbackTimeout == nil {
+		return "", nil
+	}
+
+	var curFallback, curTimeout string
+	if cfgDb := inParams.dbs[db.ConfigDB]; cfgDb != nil {
+		pcEntry, gErr := cfgDb.GetEntry(&db.TableSpec{Name: PORTCHANNEL_TN}, db.Key{Comp: []string{ifName}})
+		if gErr != nil && !tlerr.IsTranslibRedisClientEntryNotExist(gErr) {
+			log.Errorf("resolveFallbackTimeout: Error %v reading %s|%s", gErr, PORTCHANNEL_TN, ifName)
+			return "", gErr
+		}
+		curFallback = pcEntry.Field["fallback"]
+		curTimeout = pcEntry.Field["fallback_timeout"]
+	}
+
+	/* fallback is either being set by this request or was committed earlier. */
+	fallbackOn := curFallback == "true"
+	if fallback != nil {
+		fallbackOn = *fallback
+	}
+
+	if fallbackTimeout == nil {
+		/* Keep fallback_timeout in CONFIG when disabling fallback so toggling fallback
+		 * later does not reset the intended timeout to the default. */
+		if !fallbackOn {
+			return "", nil
+		}
+		/* Enabling fallback without an explicit timeout keeps an existing CONFIG value. */
+		if curTimeout != "" {
+			return "", nil
+		}
+		return strconv.FormatUint(uint64(defaultFallbackTimeout), 10), nil
+	}
+
+	if !fallbackOn {
+		return "", tlerr.InvalidArgsError{
+			Format: "fallback-timeout requires fallback to be enabled on " + ifName}
+	}
+	if *fallbackTimeout < 1 || *fallbackTimeout > 300 {
+		return "", tlerr.InvalidArgsError{
+			Format: "fallback-timeout must be between 1 and 300 seconds"}
+	}
+	return strconv.FormatUint(uint64(*fallbackTimeout), 10), nil
+}
+
 var YangToDb_lacp_intfs_xfmr SubTreeXfmrYangToDb = func(inParams XfmrParams) (map[string]map[string]db.Value, error) {
 	log.V(3).Infof("YangToDb_lacp_intfs_xfmr: inParams=%#v", inParams)
 	lacpObj := getLacpRoot(inParams.ygRoot)
@@ -951,14 +1027,29 @@ var YangToDb_lacp_intfs_xfmr SubTreeXfmrYangToDb = func(inParams XfmrParams) (ma
 
 		resMap := make(map[string]string)
 		var interval ocbinds.E_OpenconfigLacp_LacpPeriodType
+		var lacpMode ocbinds.E_OpenconfigLacp_LacpActivityType
 		var systemIdMac *string
 		var fallback *bool
+		var fallbackTimeout *uint16
 
 		if lacpIntfObj.Config != nil {
 			log.V(3).Infof("SET data: %#v", lacpIntfObj.Config)
 			interval = lacpIntfObj.Config.Interval
+			lacpMode = lacpIntfObj.Config.LacpMode
 			systemIdMac = lacpIntfObj.Config.SystemIdMac
 			fallback = lacpIntfObj.Config.Fallback
+			fallbackTimeout = lacpIntfObj.Config.FallbackTimeout
+		}
+
+		setFallbackTimeout := func() error {
+			fbTimeout, err := resolveFallbackTimeout(inParams, ifName, fallback, fallbackTimeout)
+			if err != nil {
+				return err
+			}
+			if fbTimeout != "" {
+				resMap["fallback_timeout"] = fbTimeout
+			}
+			return nil
 		}
 
 		switch {
@@ -969,15 +1060,33 @@ var YangToDb_lacp_intfs_xfmr SubTreeXfmrYangToDb = func(inParams XfmrParams) (ma
 			}
 			resMap["fast_rate"] = fast_rate
 
+		case strings.HasSuffix(inParams.requestUri, "lacp-mode"):
+			active := "true"
+			if lacpMode == ocbinds.OpenconfigLacp_LacpActivityType_PASSIVE {
+				active = "false"
+			}
+			resMap["active"] = active
+
 		case strings.HasSuffix(inParams.requestUri, "system-id-mac"):
 			if systemIdMac == nil {
 				return nil, tlerr.InvalidArgsError{Format: "Config SystemIdMac doesn't exist"}
 			}
 			resMap["system_mac"] = *systemIdMac
 
+		case strings.HasSuffix(inParams.requestUri, "fallback-timeout"):
+			if fallbackTimeout == nil {
+				return nil, tlerr.InvalidArgsError{Format: "Config FallbackTimeout doesn't exist"}
+			}
+			if err := setFallbackTimeout(); err != nil {
+				return nil, err
+			}
+
 		case strings.HasSuffix(inParams.requestUri, "fallback"):
 			if fallback != nil {
 				resMap["fallback"] = strconv.FormatBool(*fallback)
+				if err := setFallbackTimeout(); err != nil {
+					return nil, err
+				}
 			}
 		default:
 			use_fast_rate := true
@@ -995,11 +1104,29 @@ var YangToDb_lacp_intfs_xfmr SubTreeXfmrYangToDb = func(inParams XfmrParams) (ma
 				resMap["fast_rate"] = fast_rate
 			}
 
+			use_active := true
+			var active string
+			switch lacpMode {
+			case ocbinds.OpenconfigLacp_LacpActivityType_UNSET:
+				use_active = (inParams.oper == REPLACE)
+				fallthrough
+			case ocbinds.OpenconfigLacp_LacpActivityType_ACTIVE:
+				active = "true"
+			case ocbinds.OpenconfigLacp_LacpActivityType_PASSIVE:
+				active = "false"
+			}
+			if use_active {
+				resMap["active"] = active
+			}
+
 			if systemIdMac != nil {
 				resMap["system_mac"] = *systemIdMac
 			}
 			if fallback != nil {
 				resMap["fallback"] = strconv.FormatBool(*fallback)
+			}
+			if err := setFallbackTimeout(); err != nil {
+				return nil, err
 			}
 		}
 

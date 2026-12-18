@@ -55,6 +55,16 @@ module sonic-portchannel {
                 leaf fallback {
                     type boolean;
                 }
+
+                leaf fallback_timeout {
+                    type uint16 {
+                        range 1..65535;
+                    }
+                }
+
+                leaf active {
+                    type boolean;
+                }
             }
         }
 
