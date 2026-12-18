@@ -24,9 +24,7 @@ module openconfig-lacp-deviation {
 
   revision "2026-12-01" {
     description
-      "Support the per interface lacp-mode and fallback-timeout. Changes to
-      interval, lacp-mode, fallback and fallback-timeout are applied to an
-      existing PortChannel without recreating it.";
+      "Support the per interface lacp-mode and fallback-timeout.";
     reference "0.2.0";
   }
 
