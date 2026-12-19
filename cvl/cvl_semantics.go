@@ -59,7 +59,16 @@ var depDataCountCb DepDataCountCallBack = func(ctxt interface{}, redisKeyFilter,
 	}
 
 	c := ctxt.(*CVL)
-	s := cmn.Search{Pattern: redisKeyFilter, Predicate: pred, KeyNames: strings.Split(keyNames, "|"), WithField: field}
+	// count() adds this to the request entries matched in the YANG tree,
+	// so leave those entries out of the DB count.
+	var exclude []string
+	for prefix, keys := range c.reqKeys {
+		if strings.HasPrefix(redisKeyFilter, prefix) {
+			exclude = keys
+			break
+		}
+	}
+	s := cmn.Search{Pattern: redisKeyFilter, Predicate: pred, KeyNames: strings.Split(keyNames, "|"), WithField: field, ExcludeKeys: exclude}
 	redisEntries, err := c.dbAccess.Count(s).Result()
 	count := float64(0)
 
@@ -312,6 +321,12 @@ func (c *CVL) generateYangListData(jsonNode *jsonquery.Node,
 				if exists {
 					//Store same list instance in all requests under same table/key
 					for idx := 0; idx < len(reqCache); idx++ {
+						//Keep a list already in the YANG tree so that
+						//mergeYangData merges DB data into it instead of
+						//adding a second instance for the same key
+						if c.isInYangTree(reqCache[idx].YangData) {
+							continue
+						}
 						//Save the YANG data tree for using it later
 						reqCache[idx].YangData = listNode
 					}
@@ -482,6 +497,29 @@ func (c *CVL) deleteLeafNodes(topNode *xmlquery.Node, cfgData map[string]string)
 			node = node.NextSibling
 		}
 	}
+}
+
+// Remove the list entries whose request data is already in the YANG tree.
+// Their DB copy would bring back fields that the request deletes.
+func (c *CVL) dropRequestListNodes(container *xmlquery.Node) {
+	for node := container.FirstChild; node != nil; {
+		next := node.NextSibling
+		entry := c.requestCache[getYangListToRedisTbl(node.Data)][getAttrNodeVal(node, "key")]
+		if len(entry) > 0 && c.isInYangTree(entry[0].YangData) {
+			c.detachNode(node)
+		}
+		node = next
+	}
+}
+
+// Check if the given node is part of the YANG tree being validated
+func (c *CVL) isInYangTree(node *xmlquery.Node) bool {
+	for ; node != nil; node = node.Parent {
+		if node == c.yv.root {
+			return true
+		}
+	}
+	return false
 }
 
 // Check if the given list src node already exists in dest node
@@ -798,12 +836,6 @@ func (c *CVL) addDepYangData(redisKeys []string, redisKeyFilter,
 			continue
 		}
 
-		if (topYangNode.FirstChild != nil) &&
-			(topYangNode.FirstChild.FirstChild != nil) {
-			//Add attribute mentioning that data is from db
-			addAttrNode(topYangNode.FirstChild.FirstChild, "db", "")
-		}
-
 		//Build single leaf data requested
 		singleLeaf = ""
 		for redisKey := topYangNode.FirstChild.FirstChild; redisKey != nil; redisKey = redisKey.NextSibling {
@@ -816,6 +848,14 @@ func (c *CVL) addDepYangData(redisKeys []string, redisKeyFilter,
 				}
 			}
 		}
+
+		c.dropRequestListNodes(topYangNode.FirstChild)
+		if topYangNode.FirstChild == nil || topYangNode.FirstChild.FirstChild == nil {
+			continue
+		}
+
+		//Add attribute mentioning that data is from db
+		addAttrNode(topYangNode.FirstChild.FirstChild, "db", "")
 
 		//Merge with main YANG data cache
 		doc := &xmlquery.Node{Type: xmlquery.DocumentNode}

@@ -155,6 +155,7 @@ type CVL struct {
 	yv         *YValidator               //Custom YANG validator for validating external dependencies
 	custvCache custv.CustValidationCache //Custom validation cache per session
 	dbAccess   cmn.DBAccess              //DB access interface
+	reqKeys    map[string][]string       //Redis keys of the ongoing request entries, by "TABLE|" prefix
 }
 
 // Struct for model namepsace and prefix

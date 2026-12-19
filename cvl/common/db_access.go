@@ -89,4 +89,7 @@ type Search struct {
 	WithField string
 	// Limit the results to maximum these number of entries
 	Limit int
+	// ExcludeKeys lists full redis keys that Count must skip. CVL passes the
+	// keys of the request entries, whose state it takes from its YANG tree.
+	ExcludeKeys []string
 }
