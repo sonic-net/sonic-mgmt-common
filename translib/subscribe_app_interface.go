@@ -121,6 +121,9 @@ type notificationAppInfo struct {
 
 	// isDataSrcDynamic can be used to identify the type of the data source
 	isDataSrcDynamic bool
+
+	// Set on inventory targets served alongside independent Healthz targets.
+	skipPlatformHealthz bool
 }
 
 type dbFldYgPathInfo struct {

@@ -123,6 +123,18 @@ func sendInitialUpdate(sInfo *subscribeInfo, nInfo *notificationInfo) error {
 	// DB path.. iterate over keys and generate notification for each.
 
 	d := sInfo.dbs[int(nInfo.dbno)]
+	if nInfo.handler != nil && !nInfo.key.IsPattern() && len(nInfo.fldScanPatt) == 0 {
+		value, err := d.GetEntry(nInfo.table, *nInfo.key)
+		if tlerr.IsTranslibRedisClientEntryNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		ne.key = nInfo.key
+		ne.invokeAppHandler(nInfo, &apis.EntryDiff{NewValue: value, EntryCreated: true})
+		return nil
+	}
 	scanType := db.KeyScanType
 	if len(nInfo.fldScanPatt) > 0 {
 		scanType = db.FieldScanType
@@ -539,7 +551,8 @@ func (ne *notificationEvent) getValue(nInfo *notificationInfo, path string) (ygo
 	appInfo := nInfo.appInfo
 	dbs := ne.sInfo.dbs
 
-	err := appInitialize(&app, appInfo, path, nil, &appOptions{}, GET)
+	options := &appOptions{skipPlatformHealthz: !ne.sInfo.syncDone && nInfo.flags.Has(niSkipPlatformHealthz)}
+	err := appInitialize(&app, appInfo, path, nil, options, GET)
 
 	if err != nil {
 		return payload, err
@@ -816,7 +829,22 @@ func (poc *pocCallContext) Send(n *apis.Notification) {
 func (poc *pocCallContext) fillUpdate(n *apis.Notification, p string) error {
 	data, err := poc.ne.getValue(poc.nInfo, p)
 	if err == nil {
-		n.Path, _ = path.SplitLastElem(p)
+		parent, child := path.SplitLastElem(p)
+		n.Path = parent
+		if poc.ne.sInfo.sample {
+			childPath, err := ygot.StringToStructuredPath(child)
+			if err != nil {
+				return err
+			}
+			if len(childPath.Elem) == 1 && len(childPath.Elem[0].Key) != 0 {
+				// A SAMPLE cache entry must own just this keyed list instance.
+				data, err = getYgotAtPath(data, childPath)
+				if err != nil {
+					return err
+				}
+				n.Path = p
+			}
+		}
 		n.Update = data
 		return nil
 	}
