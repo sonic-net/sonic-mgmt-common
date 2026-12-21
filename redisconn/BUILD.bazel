@@ -1,0 +1,25 @@
+load("@io_bazel_rules_go//go:def.bzl", "go_library")
+load(":sdk.bzl", "sdk_dial_source")
+
+package(default_visibility = ["//visibility:public"])
+
+# Use the adapter and native library from the same immutable owner version.
+# Keep the prepared source outside the checkout, as for generated Go bindings.
+sdk_dial_source(
+    name = "sdk_dial",
+    adapter = "@sonic_swss_common//goext/redisconn",
+    out = "sdk/dial.go",
+)
+
+go_library(
+    name = "redisconn",
+    srcs = [
+        "client.go",
+        "doc.go",
+        ":sdk_dial",
+    ],
+    cdeps = ["@sonic_swss_common//:libswsscommon_shared"],
+    cgo = True,
+    importpath = "github.com/Azure/sonic-mgmt-common/redisconn",
+    deps = ["@com_github_redis_go_redis_v9//:go-redis"],
+)

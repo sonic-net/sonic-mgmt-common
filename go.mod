@@ -5,7 +5,6 @@ require (
 	github.com/antchfx/jsonquery v1.1.4
 	github.com/antchfx/xmlquery v1.3.1
 	github.com/antchfx/xpath v1.3.6
-	github.com/go-redis/redis/v7 v7.4.1
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/golang/glog v1.2.5
 	github.com/google/go-cmp v0.7.0
@@ -16,7 +15,7 @@ require (
 	github.com/openconfig/ygot v0.7.1
 	github.com/philopon/go-toposort v0.0.0-20170620085441-9be86dbd762f
 	github.com/pkg/profile v1.7.0
-	github.com/redis/go-redis/v9 v9.23.0
+	github.com/redis/go-redis/v9 v9.24.1
 	golang.org/x/text v0.44.0
 	google.golang.org/grpc v1.85.0
 	inet.af/netaddr v0.0.0-20230525184311-b8eac61e914a
@@ -31,14 +30,10 @@ require (
 	go.uber.org/atomic v1.12.0 // indirect
 	go4.org/intern v0.0.0-20211027215823-ae77deb06f29 // indirect
 	go4.org/unsafe/assume-no-moving-gc v0.0.0-20230525183740-e7c30c78aeb2 // indirect
-	golang.org/x/net v0.62.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260817212433-ac3dfec99bb1 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
 
 go 1.26.0
-
-// Pin glog to the version that patches/glog.patch is written for.
-// glog v1.2.5 (required by grpc v1.82.1) has restructured the patched code.
-replace github.com/golang/glog => github.com/golang/glog v0.0.0-20160126235308-23def4e6c14b
