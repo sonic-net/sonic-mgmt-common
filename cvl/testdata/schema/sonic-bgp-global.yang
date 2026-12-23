@@ -302,6 +302,7 @@ module sonic-bgp-global {
                     must "count(../../EVPN_ETHERNET_SEGMENT_LIST[name!=current()/../name][ifname=current()]) = 0";
                 }
                 leaf delay-time {
+                    when "../../EVPN_ETHERNET_SEGMENT_LIST[name != current()/../name]/name != ''";
                     type uint16;
                 }
             }

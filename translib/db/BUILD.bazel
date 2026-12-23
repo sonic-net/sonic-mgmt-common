@@ -50,6 +50,7 @@ go_library(
 redis_go_test(
     name = "db_test",
     srcs = [
+        "cvl_db_access_test.go",
         "db_cursor_test.go",
         "db_cvl_hint_test.go",
         "db_get_config_test.go",
@@ -70,6 +71,7 @@ redis_go_test(
     ],
     embed = [":db"],
     deps = [
+        "//cvl/common",
         "//translib/tlerr",
         "@com_github_redis_go_redis_v9//:go-redis",
     ],

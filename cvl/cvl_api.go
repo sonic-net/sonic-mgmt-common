@@ -330,6 +330,7 @@ func (c *CVL) ValidateEditConfig(cfgData []cmn.CVLEditConfigData) (cvlErr CVLErr
 		c.clearTmpDbCache()
 		c.yv.root = &xmlquery.Node{Type: xmlquery.DocumentNode}
 		c.depDataCache = make(DepDataCacheType)
+		c.reqKeys = nil
 	}()
 
 	var cvlErrObj CVLErrorInfo
@@ -361,6 +362,7 @@ func (c *CVL) ValidateEditConfig(cfgData []cmn.CVLEditConfigData) (cvlErr CVLErr
 	//Step 1: Get requested data first
 	//add all dependent data to be fetched from Redis
 	requestedData := make(map[string]interface{})
+	c.reqKeys = make(map[string][]string)
 
 	cfgDataLen := len(cfgData)
 	for i := 0; i < cfgDataLen; i++ {
@@ -389,6 +391,9 @@ func (c *CVL) ValidateEditConfig(cfgData []cmn.CVLEditConfigData) (cvlErr CVLErr
 			cvlErrObj.CVLErrDetails = cvlErrorMap[cvlErrObj.ErrCode]
 			return cvlErrObj, CVL_SYNTAX_ERROR
 		}
+
+		prefix := cfgData[i].Key[:len(tbl)+1]
+		c.reqKeys[prefix] = append(c.reqKeys[prefix], cfgData[i].Key)
 
 		switch cfgData[i].VOp {
 		case cmn.OP_CREATE:

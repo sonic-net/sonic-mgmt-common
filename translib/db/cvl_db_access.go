@@ -128,7 +128,9 @@ func (c *cvlDBAccess) HGetAll(key string) ctypes.StrMapResult {
 	return mapResult{v.Field, err}
 }
 
-func (c *cvlDBAccess) getTxData(pattern string, incRow bool) ([]byte, error) {
+// getTxData returns the transaction entries matching pattern. Keys in exclude
+// are returned as deleted so the lua scripts skip them.
+func (c *cvlDBAccess) getTxData(pattern string, incRow bool, exclude []string) ([]byte, error) {
 	ts, dbKey := c.Db.redis2ts_key(pattern)
 	if log.V(5) {
 		log.Infof("cvlDBAccess: getTxData: TableSpec: %v, Key: %v", ts, dbKey)
@@ -149,6 +151,11 @@ func (c *cvlDBAccess) getTxData(pattern string, incRow bool) ([]byte, error) {
 			}
 		}
 	}
+	for _, k := range exclude {
+		if patternMatch(k, 0, pattern, 0) {
+			keyVals[k] = nil
+		}
+	}
 
 	return json.Marshal(keyVals)
 }
@@ -159,7 +166,7 @@ func (c *cvlDBAccess) Lookup(s ctypes.Search) ctypes.JsonResult {
 		count = strconv.Itoa(s.Limit)
 	}
 
-	txEntries, err := c.getTxData(s.Pattern, true)
+	txEntries, err := c.getTxData(s.Pattern, true, nil)
 	if err != nil {
 		log.Warningf("cvlDBAccess: Lookup: error in getTxData: %v", err)
 		return strResult{"", err}
@@ -182,7 +189,7 @@ func (c *cvlDBAccess) Lookup(s ctypes.Search) ctypes.JsonResult {
 
 func (c *cvlDBAccess) Count(s ctypes.Search) ctypes.IntResult {
 	incRow := len(s.Predicate) > 0 || len(s.WithField) > 0
-	txEntries, err := c.getTxData(s.Pattern, incRow)
+	txEntries, err := c.getTxData(s.Pattern, incRow, s.ExcludeKeys)
 	if err != nil {
 		log.Warningf("cvlDBAccess: Count: error in getTxData: %v", err)
 		return intResult{0, err}
