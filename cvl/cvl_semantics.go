@@ -797,7 +797,6 @@ func (c *CVL) setOperation(op cmn.CVLOperation) {
 func (c *CVL) addDepYangData(redisKeys []string, redisKeyFilter,
 	keyNames, predicate, fields string, count int) string {
 
-	var v interface{}
 	tmpPredicate := ""
 
 	//Get filtered Redis data based on lua script
@@ -827,13 +826,10 @@ func (c *CVL) addDepYangData(redisKeys []string, redisKeyFilter,
 	}
 	c.depDataCache[cfgData] = nil
 
-	//Parse the JSON map received from lua script
-	b := []byte(cfgData)
-	if err := json.Unmarshal(b, &v); err != nil {
+	var dataMap map[string]interface{}
+	if err := json.Unmarshal([]byte(cfgData), &dataMap); err != nil || len(dataMap) == 0 {
 		return ""
 	}
-
-	var dataMap map[string]interface{} = v.(map[string]interface{})
 
 	dataTop, _ := jsonquery.ParseJsonMap(&dataMap)
 
