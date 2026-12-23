@@ -56,6 +56,7 @@ redis_go_test(
         "cvl_leafref_test.go",
         "cvl_must_test.go",
         "cvl_optimisation_test.go",
+        "cvl_semantics_test.go",
         "cvl_test.go",
         "cvl_when_test.go",
         "jsondata_test.go",
@@ -63,8 +64,8 @@ redis_go_test(
     gotags = ["test"],
     initialize = False,
     schema = "//dist:test_schema",
+    embed = [":cvl"],
     deps = [
-        ":cvl",
         "//cvl/common",
         "//cvl/internal/util",
         "//translib/db",

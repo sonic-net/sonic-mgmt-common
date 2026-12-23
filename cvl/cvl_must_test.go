@@ -674,6 +674,49 @@ func TestValidateEditConfig_MustExp_Update_Merges_Db_Only_Leaf_Positive(t *testi
 	verifyValidateEditConfig(t, cfgData, Success)
 }
 
+func TestValidateEditConfig_MustExp_Count_Update_And_Create_Duplicate_Vni(t *testing.T) {
+	setupTestData(t, map[string]interface{}{
+		"VLAN": map[string]interface{}{
+			"Vlan201": map[string]interface{}{"vlanid": "201"},
+			"Vlan202": map[string]interface{}{"vlanid": "202"},
+			"Vlan203": map[string]interface{}{"vlanid": "203"},
+		},
+		"VXLAN_TUNNEL": map[string]interface{}{
+			"tun1": map[string]interface{}{"src_ip": "10.10.1.2"},
+		},
+		"VXLAN_TUNNEL_MAP": map[string]interface{}{
+			"tun1|vmap1": map[string]interface{}{"vlan": "Vlan201", "vni": "300"},
+		},
+	})
+
+	update := cmn.CVLEditConfigData{
+		VType: cmn.VALIDATE_ALL,
+		VOp:   cmn.OP_UPDATE,
+		Key:   "VXLAN_TUNNEL_MAP|tun1|vmap1",
+		Data:  map[string]string{"vlan": "Vlan202"},
+	}
+	create := cmn.CVLEditConfigData{
+		VType: cmn.VALIDATE_ALL,
+		VOp:   cmn.OP_CREATE,
+		Key:   "VXLAN_TUNNEL_MAP|tun1|vmap2",
+		Data:  map[string]string{"vlan": "Vlan203", "vni": "300"},
+	}
+	want := CVLErrorInfo{
+		ErrCode:   CVL_SEMANTIC_ERROR,
+		TableName: "VXLAN_TUNNEL_MAP",
+		Field:     "vni",
+		Value:     "300",
+		Msg:       mustExpressionErrMessage,
+		ErrAppTag: "not-unique-vni",
+	}
+	t.Run("update_first", func(t *testing.T) {
+		verifyValidateEditConfig(t, []cmn.CVLEditConfigData{update, create}, want)
+	})
+	t.Run("create_first", func(t *testing.T) {
+		verifyValidateEditConfig(t, []cmn.CVLEditConfigData{create, update}, want)
+	})
+}
+
 func TestValidateEditConfig_MustExp_Count_Create_Same_Vni_In_Request_Negative(t *testing.T) {
 	setupTestData(t, map[string]interface{}{
 		"VLAN": map[string]interface{}{
@@ -726,14 +769,15 @@ func TestValidateEditConfig_MustExp_Count_Create_Same_Vni_In_Request_Negative(t 
 	})
 }
 
-// A field-level DELETE removes the ifname leaf from the YANG tree but leaves
-// the DB row. The DB row must not be counted again, or the new entry's ifname
-// looks like a duplicate.
+// The when on delay-time reloads the existing segment after its ifname is
+// deleted. The CREATE can reuse the port only if the lookup leaves ifname
+// absent from the request tree and the DB count skips that row.
 func TestValidateEditConfig_MustExp_Count_Field_Delete_Positive(t *testing.T) {
 	setupTestData(t, map[string]interface{}{
 		"EVPN_ETHERNET_SEGMENT": map[string]interface{}{
 			"es1": map[string]interface{}{
-				"ifname": "Ethernet0",
+				"ifname":     "Ethernet0",
+				"delay-time": "20",
 			},
 		},
 	})
@@ -754,7 +798,8 @@ func TestValidateEditConfig_MustExp_Count_Field_Delete_Positive(t *testing.T) {
 			cmn.OP_CREATE,
 			"EVPN_ETHERNET_SEGMENT|es2",
 			map[string]string{
-				"ifname": "Ethernet0",
+				"ifname":     "Ethernet0",
+				"delay-time": "10",
 			},
 			false,
 		},

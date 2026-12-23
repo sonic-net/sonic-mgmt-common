@@ -499,17 +499,28 @@ func (c *CVL) deleteLeafNodes(topNode *xmlquery.Node, cfgData map[string]string)
 	}
 }
 
-// Remove the list entries whose request data is already in the YANG tree.
-// Their DB copy would bring back fields that the request deletes.
-func (c *CVL) dropRequestListNodes(container *xmlquery.Node) {
+// Filter out DB copies of rows already in the request tree. For a leaf
+// lookup, collect the value from the same row the validator uses.
+func (c *CVL) prepareDependentRows(container *xmlquery.Node, fieldName string, values []string) []string {
 	for node := container.FirstChild; node != nil; {
 		next := node.NextSibling
+		effective := node
 		entry := c.requestCache[getYangListToRedisTbl(node.Data)][getAttrNodeVal(node, "key")]
 		if len(entry) > 0 && c.isInYangTree(entry[0].YangData) {
+			effective = entry[0].YangData
 			c.detachNode(node)
+		}
+		if fieldName != "" {
+			for leaf := effective.FirstChild; leaf != nil; leaf = leaf.NextSibling {
+				if leaf.Data == fieldName && leaf.FirstChild != nil {
+					values = append(values, leaf.FirstChild.Data)
+					break
+				}
+			}
 		}
 		node = next
 	}
+	return values
 }
 
 // Check if the given node is part of the YANG tree being validated
@@ -798,8 +809,6 @@ func (c *CVL) addDepYangData(redisKeys []string, redisKeyFilter,
 	s := cmn.Search{Pattern: redisKeyFilter, Predicate: tmpPredicate, KeyNames: strings.Split(keyNames, "|"), WithField: fields, Limit: count}
 	cfgData, err := c.dbAccess.Lookup(s).Result()
 
-	singleLeaf := "" //leaf data for single leaf
-
 	if IsTraceAllowed(TRACE_SEMANTIC) {
 		TRACE_LOG(TRACE_SEMANTIC, "addDepYangData() with redisKeyFilter=%s, "+
 			"predicate=%s, fields=%s, returned cfgData = %s, err=%v",
@@ -810,10 +819,10 @@ func (c *CVL) addDepYangData(redisKeys []string, redisKeyFilter,
 		return ""
 	}
 
-	// If dependent data is already being added for semantic evaluation, don't
-	// add again. This prevents adding same data multiple times and reduce size
-	// of xml generated for semantic evaluation by xpath engine.
-	if _, ok := c.depDataCache[cfgData]; ok {
+	// Deduplicate tree merges. A leaf lookup still needs the current value
+	// because an earlier lookup may have loaded the same rows before an edit.
+	_, alreadyLoaded := c.depDataCache[cfgData]
+	if alreadyLoaded && fields == "" {
 		return ""
 	}
 	c.depDataCache[cfgData] = nil
@@ -828,34 +837,23 @@ func (c *CVL) addDepYangData(redisKeys []string, redisKeyFilter,
 
 	dataTop, _ := jsonquery.ParseJsonMap(&dataMap)
 
+	var leafValues []string
 	for jsonNode := dataTop.FirstChild; jsonNode != nil; jsonNode = jsonNode.NextSibling {
 		//Generate YANG data for Yang Validator from Redis JSON
 		topYangNode, _ := c.generateYangListData(jsonNode, false)
 
-		if topYangNode == nil {
+		if topYangNode == nil || topYangNode.FirstChild == nil {
 			continue
 		}
 
-		//Build single leaf data requested
-		singleLeaf = ""
-		for redisKey := topYangNode.FirstChild.FirstChild; redisKey != nil; redisKey = redisKey.NextSibling {
-
-			for field := redisKey.FirstChild; field != nil; field = field.NextSibling {
-				if field.Data == fields && field.FirstChild != nil {
-					//Single field requested
-					singleLeaf = singleLeaf + field.FirstChild.Data + ","
-					break
-				}
-			}
-		}
-
-		c.dropRequestListNodes(topYangNode.FirstChild)
-		if topYangNode.FirstChild == nil || topYangNode.FirstChild.FirstChild == nil {
+		container := topYangNode.FirstChild
+		leafValues = c.prepareDependentRows(container, fields, leafValues)
+		if alreadyLoaded || container.FirstChild == nil {
 			continue
 		}
 
 		//Add attribute mentioning that data is from db
-		addAttrNode(topYangNode.FirstChild.FirstChild, "db", "")
+		addAttrNode(container.FirstChild, "db", "")
 
 		//Merge with main YANG data cache
 		doc := &xmlquery.Node{Type: xmlquery.DocumentNode}
@@ -867,12 +865,7 @@ func (c *CVL) addDepYangData(redisKeys []string, redisKeyFilter,
 		}
 	}
 
-	//remove last comma in case mulitple values returned
-	if singleLeaf != "" {
-		return singleLeaf[:len(singleLeaf)-1]
-	}
-
-	return ""
+	return strings.Join(leafValues, ",")
 }
 
 // Add all other table data for validating all 'must' exp for tableName
