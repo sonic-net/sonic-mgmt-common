@@ -185,6 +185,15 @@ func teardown() error {
 	return nil
 }
 
+// testRedisKey builds a redis key; an empty subKey names a singleton table
+// such as LLDP_LOC_CHASSIS, which has no separator.
+func testRedisKey(table, subKey, separator string) string {
+	if subKey == "" {
+		return table
+	}
+	return table + separator + subKey
+}
+
 func loadDB(dbNum db.DBNum, mpi map[string]interface{}) {
 	client := rclientDBNum[dbNum]
 	opts := getDBOptions(dbNum, false)
@@ -192,7 +201,7 @@ func loadDB(dbNum db.DBNum, mpi map[string]interface{}) {
 		switch fv.(type) {
 		case map[string]interface{}:
 			for subKey, subValue := range fv.(map[string]interface{}) {
-				newKey := key + opts.KeySeparator + subKey
+				newKey := testRedisKey(key, subKey, opts.KeySeparator)
 				_, err := client.HMSet(context.Background(), newKey, subValue.(map[string]interface{})).Result()
 
 				if err != nil {
@@ -213,7 +222,7 @@ func unloadDB(dbNum db.DBNum, mpi map[string]interface{}) {
 		switch fv.(type) {
 		case map[string]interface{}:
 			for subKey, subValue := range fv.(map[string]interface{}) {
-				newKey := key + opts.KeySeparator + subKey
+				newKey := testRedisKey(key, subKey, opts.KeySeparator)
 				_, err := client.Del(context.Background(), newKey).Result()
 
 				if err != nil {

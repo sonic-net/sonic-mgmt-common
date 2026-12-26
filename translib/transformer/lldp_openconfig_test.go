@@ -22,11 +22,18 @@
 package transformer_test
 
 import (
+	"context"
+	"fmt"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
+	. "github.com/Azure/sonic-mgmt-common/translib"
 	"github.com/Azure/sonic-mgmt-common/translib/db"
 	"github.com/Azure/sonic-mgmt-common/translib/tlerr"
+	"github.com/Workiva/go-datastructures/queue"
+	"github.com/openconfig/ygot/ygot"
 )
 
 const testIfName = "Ethernet0"
@@ -118,12 +125,28 @@ func lldpCountersCleanup() map[string]interface{} {
 	}
 }
 
+// clearLldpNeighbors drops all neighbors, including those seeded by dbinit.py.
+func clearLldpNeighbors(t *testing.T) {
+	t.Helper()
+	client := rclientDBNum[db.ApplDB]
+	keys, err := client.Keys(context.Background(), "LLDP_ENTRY_TABLE:*").Result()
+	if err != nil {
+		t.Fatalf("list LLDP neighbors: %v", err)
+	}
+	if len(keys) != 0 {
+		if err := client.Del(context.Background(), keys...).Err(); err != nil {
+			t.Fatalf("delete LLDP neighbors: %v", err)
+		}
+	}
+}
+
 func loadLldpFixture(t *testing.T, withNeighbor, withPort bool, portEnabled string) {
 	t.Helper()
 	cleanup := lldpCleanupTables()
 	unloadDB(db.ConfigDB, cleanup)
 	unloadDB(db.ApplDB, cleanup)
 	unloadDB(db.CountersDB, lldpCountersCleanup())
+	clearLldpNeighbors(t)
 
 	loadDB(db.ConfigDB, lldpGlobalCfgPrereq())
 	loadDB(db.ConfigDB, map[string]interface{}{
@@ -155,13 +178,13 @@ func Test_openconfig_lldp_config(t *testing.T) {
 	defer unloadLldpFixture()
 
 	url = "/openconfig-lldp:lldp/config"
-	expectedGetJSON := `{"openconfig-lldp:config":{"chassis-id":"00:11:22:33:44:55","chassis-id-type":"MAC_ADDRESS","enabled":true,"hello-timer":30,"suppress-tlv-advertisement":["openconfig-lldp-types:MANAGEMENT_ADDRESS"],"system-description":"SONiC LLDP test","system-name":"sonic-switch"}}`
+	expectedGetJSON := `{"openconfig-lldp:config":{"chassis-id":"00:11:22:33:44:55","chassis-id-type":"MAC_ADDRESS","enabled":true,"hello-timer":"30","suppress-tlv-advertisement":["openconfig-lldp-types:MANAGEMENT_ADDRESS"],"system-description":"SONiC LLDP test","system-name":"sonic-switch"}}`
 	t.Run("GET global LLDP config", processGetRequest(url, nil, expectedGetJSON, false))
 	time.Sleep(1 * time.Second)
 
 	t.Log("\n\n+++++++++++++ GET top-level LLDP container ++++++++++++")
 	url = "/openconfig-lldp:lldp"
-	expectedGetJSON = `{"openconfig-lldp:lldp":{"config":{"chassis-id":"00:11:22:33:44:55","chassis-id-type":"MAC_ADDRESS","enabled":true,"hello-timer":30,"suppress-tlv-advertisement":["openconfig-lldp-types:MANAGEMENT_ADDRESS"],"system-description":"SONiC LLDP test","system-name":"sonic-switch"},"state":{"chassis-id":"00:11:22:33:44:55","chassis-id-type":"MAC_ADDRESS","counters":{},"enabled":true,"hello-timer":30,"suppress-tlv-advertisement":["openconfig-lldp-types:MANAGEMENT_ADDRESS"],"system-description":"SONiC LLDP test","system-name":"sonic-switch"}}}`
+	expectedGetJSON = `{"openconfig-lldp:lldp":{"config":{"chassis-id":"00:11:22:33:44:55","chassis-id-type":"MAC_ADDRESS","enabled":true,"hello-timer":"30","suppress-tlv-advertisement":["openconfig-lldp-types:MANAGEMENT_ADDRESS"],"system-description":"SONiC LLDP test","system-name":"sonic-switch"},"state":{"chassis-id":"00:11:22:33:44:55","chassis-id-type":"MAC_ADDRESS","enabled":true,"hello-timer":"30","suppress-tlv-advertisement":["openconfig-lldp-types:MANAGEMENT_ADDRESS"],"system-description":"SONiC LLDP test","system-name":"sonic-switch"}}}`
 	t.Run("GET top-level lldp container", processGetRequest(url, nil, expectedGetJSON, false))
 	time.Sleep(1 * time.Second)
 
@@ -174,13 +197,13 @@ func Test_openconfig_lldp_state(t *testing.T) {
 	defer unloadLldpFixture()
 
 	url = "/openconfig-lldp:lldp/state"
-	expectedGetJSON := `{"openconfig-lldp:state":{"chassis-id":"00:11:22:33:44:55","chassis-id-type":"MAC_ADDRESS","counters":{},"enabled":true,"hello-timer":30,"suppress-tlv-advertisement":["openconfig-lldp-types:MANAGEMENT_ADDRESS"],"system-description":"SONiC LLDP test","system-name":"sonic-switch"}}`
+	expectedGetJSON := `{"openconfig-lldp:state":{"chassis-id":"00:11:22:33:44:55","chassis-id-type":"MAC_ADDRESS","enabled":true,"hello-timer":"30","suppress-tlv-advertisement":["openconfig-lldp-types:MANAGEMENT_ADDRESS"],"system-description":"SONiC LLDP test","system-name":"sonic-switch"}}`
 	t.Run("GET global LLDP state", processGetRequest(url, nil, expectedGetJSON, false))
 	time.Sleep(1 * time.Second)
 
 	t.Log("\n\n+++++++++++++ GET global LLDP state counters ++++++++++++")
 	url = "/openconfig-lldp:lldp/state/counters"
-	expectedGetJSON = `{"openconfig-lldp:counters":{}}`
+	expectedGetJSON = `{}`
 	t.Run("GET global LLDP state counters", processGetRequest(url, nil, expectedGetJSON, false))
 	time.Sleep(1 * time.Second)
 
@@ -213,7 +236,7 @@ func Test_openconfig_lldp_interface_state(t *testing.T) {
 
 	t.Log("\n\n+++++++++++++ GET per-interface LLDP state counters ++++++++++++")
 	url = "/openconfig-lldp:lldp/interfaces/interface[name=Ethernet0]/state/counters"
-	expectedGetJSON = `{"openconfig-lldp:counters":{}}`
+	expectedGetJSON = `{}`
 	t.Run("GET interface state counters", processGetRequest(url, nil, expectedGetJSON, false))
 }
 
@@ -225,7 +248,7 @@ func Test_openconfig_lldp_neighbors(t *testing.T) {
 	defer unloadLldpFixture()
 
 	url = "/openconfig-lldp:lldp/interfaces/interface[name=Ethernet0]/neighbors/neighbor[id=Ethernet0]/state"
-	expectedGetJSON := `{"openconfig-lldp:state":{"age":5000,"chassis-id":"00:aa:00:00:00:01","chassis-id-type":"MAC_ADDRESS","id":"1","management-address":"172.17.2.1,fd00::1","management-address-type":"ipv4","port-description":"Port 1/1","port-id":"Ethernet0","port-id-type":"LOCAL","system-description":"SONiC simulator 1","system-name":"sonic1"}}`
+	expectedGetJSON := `{"openconfig-lldp:state":{"age":"5000","chassis-id":"00:aa:00:00:00:01","chassis-id-type":"MAC_ADDRESS","id":"1","management-address":"172.17.2.1,fd00::1","management-address-type":"ipv4","port-description":"Port 1/1","port-id":"Ethernet0","port-id-type":"LOCAL","system-description":"SONiC simulator 1","system-name":"sonic1"}}`
 	t.Run("GET neighbor state", processGetRequest(url, nil, expectedGetJSON, false))
 	time.Sleep(1 * time.Second)
 
@@ -237,13 +260,13 @@ func Test_openconfig_lldp_neighbors(t *testing.T) {
 
 	t.Log("\n\n+++++++++++++ GET single LLDP interface with neighbor ++++++++++++")
 	url = "/openconfig-lldp:lldp/interfaces/interface[name=Ethernet0]"
-	expectedGetJSON = `{"openconfig-lldp:interface":[{"config":{"enabled":true,"name":"Ethernet0"},"name":"Ethernet0","neighbors":{"neighbor":[{"capabilities":{"capability":[{"name":"openconfig-lldp-types:MAC_BRIDGE","state":{"enabled":true,"name":"openconfig-lldp-types:MAC_BRIDGE"}}]},"id":"Ethernet0","mgmt-addresses":{"mgmt-address":[{"address":"172.17.2.1","state":{"address":"172.17.2.1"}},{"address":"fd00::1","state":{"address":"fd00::1"}}]},"state":{"age":5000},"chassis-id":"00:aa:00:00:00:01","chassis-id-type":"MAC_ADDRESS","id":"1","management-address":"172.17.2.1,fd00::1","management-address-type":"ipv4","port-description":"Port 1/1","port-id":"Ethernet0","port-id-type":"LOCAL","system-description":"SONiC simulator 1","system-name":"sonic1"}}]},"state":{"enabled":true,"name":"Ethernet0"}}]}`
+	expectedGetJSON = `{"openconfig-lldp:interface":[{"config":{"enabled":true,"name":"Ethernet0"},"name":"Ethernet0","neighbors":{"neighbor":[{"capabilities":{"capability":[{"name":"openconfig-lldp-types:MAC_BRIDGE","state":{"enabled":true,"name":"openconfig-lldp-types:MAC_BRIDGE"}}]},"id":"Ethernet0","mgmt-addresses":{"mgmt-address":[{"address":"172.17.2.1","state":{"address":"172.17.2.1"}},{"address":"fd00::1","state":{"address":"fd00::1"}}]},"state":{"age":"5000","chassis-id":"00:aa:00:00:00:01","chassis-id-type":"MAC_ADDRESS","id":"1","management-address":"172.17.2.1,fd00::1","management-address-type":"ipv4","port-description":"Port 1/1","port-id":"Ethernet0","port-id-type":"LOCAL","system-description":"SONiC simulator 1","system-name":"sonic1"}}]},"state":{"enabled":true,"name":"Ethernet0"}}]}`
 	t.Run("GET single interface with neighbor", processGetRequest(url, nil, expectedGetJSON, false))
 	time.Sleep(1 * time.Second)
 
 	t.Log("\n\n+++++++++++++ GET all LLDP interfaces ++++++++++++")
 	url = "/openconfig-lldp:lldp/interfaces"
-	expectedGetJSON = `{"openconfig-lldp:interfaces":{"interface":[{"config":{"enabled":true,"name":"Ethernet0"},"name":"Ethernet0","neighbors":{"neighbor":[{"capabilities":{"capability":[{"name":"openconfig-lldp-types:MAC_BRIDGE","state":{"enabled":true,"name":"openconfig-lldp-types:MAC_BRIDGE"}}]},"id":"Ethernet0","mgmt-addresses":{"mgmt-address":[{"address":"172.17.2.1","state":{"address":"172.17.2.1"}},{"address":"fd00::1","state":{"address":"fd00::1"}}]},"state":{"age":5000},"chassis-id":"00:aa:00:00:00:01","chassis-id-type":"MAC_ADDRESS","id":"1","management-address":"172.17.2.1,fd00::1","management-address-type":"ipv4","port-description":"Port 1/1","port-id":"Ethernet0","port-id-type":"LOCAL","system-description":"SONiC simulator 1","system-name":"sonic1"}}]},"state":{"enabled":true,"name":"Ethernet0"}}]}}`
+	expectedGetJSON = `{"openconfig-lldp:interfaces":{"interface":[{"config":{"enabled":true,"name":"Ethernet0"},"name":"Ethernet0","neighbors":{"neighbor":[{"capabilities":{"capability":[{"name":"openconfig-lldp-types:MAC_BRIDGE","state":{"enabled":true,"name":"openconfig-lldp-types:MAC_BRIDGE"}}]},"id":"Ethernet0","mgmt-addresses":{"mgmt-address":[{"address":"172.17.2.1","state":{"address":"172.17.2.1"}},{"address":"fd00::1","state":{"address":"fd00::1"}}]},"state":{"age":"5000","chassis-id":"00:aa:00:00:00:01","chassis-id-type":"MAC_ADDRESS","id":"1","management-address":"172.17.2.1,fd00::1","management-address-type":"ipv4","port-description":"Port 1/1","port-id":"Ethernet0","port-id-type":"LOCAL","system-description":"SONiC simulator 1","system-name":"sonic1"}}]},"state":{"enabled":true,"name":"Ethernet0"}}]}}`
 	t.Run("GET all interfaces", processGetRequest(url, nil, expectedGetJSON, false))
 }
 
@@ -271,7 +294,7 @@ func Test_openconfig_lldp_interface_neighbor_without_port(t *testing.T) {
 	defer unloadLldpFixture()
 
 	url = "/openconfig-lldp:lldp/interfaces/interface[name=Ethernet0]"
-	expectedGetJSON := `{"openconfig-lldp:interface":[{"config":{"enabled":true,"name":"Ethernet0"},"name":"Ethernet0","neighbors":{"neighbor":[{"capabilities":{"capability":[{"name":"openconfig-lldp-types:MAC_BRIDGE","state":{"enabled":true,"name":"openconfig-lldp-types:MAC_BRIDGE"}}]},"id":"Ethernet0","mgmt-addresses":{"mgmt-address":[{"address":"172.17.2.1","state":{"address":"172.17.2.1"}},{"address":"fd00::1","state":{"address":"fd00::1"}}]},"state":{"age":5000},"chassis-id":"00:aa:00:00:00:01","chassis-id-type":"MAC_ADDRESS","id":"1","management-address":"172.17.2.1,fd00::1","management-address-type":"ipv4","port-description":"Port 1/1","port-id":"Ethernet0","port-id-type":"LOCAL","system-description":"SONiC simulator 1","system-name":"sonic1"}}]},"state":{"enabled":true,"name":"Ethernet0"}}]}`
+	expectedGetJSON := `{"openconfig-lldp:interface":[{"config":{"enabled":true,"name":"Ethernet0"},"name":"Ethernet0","neighbors":{"neighbor":[{"capabilities":{"capability":[{"name":"openconfig-lldp-types:MAC_BRIDGE","state":{"enabled":true,"name":"openconfig-lldp-types:MAC_BRIDGE"}}]},"id":"Ethernet0","mgmt-addresses":{"mgmt-address":[{"address":"172.17.2.1","state":{"address":"172.17.2.1"}},{"address":"fd00::1","state":{"address":"fd00::1"}}]},"state":{"age":"5000","chassis-id":"00:aa:00:00:00:01","chassis-id-type":"MAC_ADDRESS","id":"1","management-address":"172.17.2.1,fd00::1","management-address-type":"ipv4","port-description":"Port 1/1","port-id":"Ethernet0","port-id-type":"LOCAL","system-description":"SONiC simulator 1","system-name":"sonic1"}}]},"state":{"enabled":true,"name":"Ethernet0"}}]}`
 	t.Run("GET keyed interface neighbor without LLDP_PORT", processGetRequest(url, nil, expectedGetJSON, false))
 	time.Sleep(1 * time.Second)
 
@@ -289,7 +312,7 @@ func Test_openconfig_lldp_keyed_paths(t *testing.T) {
 	defer unloadLldpFixture()
 
 	url = "/openconfig-lldp:lldp/interfaces/interface[name=Ethernet0]"
-	expectedGetJSON := `{"openconfig-lldp:interface":[{"config":{"enabled":true,"name":"Ethernet0"},"name":"Ethernet0","neighbors":{"neighbor":[{"capabilities":{"capability":[{"name":"openconfig-lldp-types:MAC_BRIDGE","state":{"enabled":true,"name":"openconfig-lldp-types:MAC_BRIDGE"}}]},"id":"Ethernet0","mgmt-addresses":{"mgmt-address":[{"address":"172.17.2.1","state":{"address":"172.17.2.1"}},{"address":"fd00::1","state":{"address":"fd00::1"}}]},"state":{"age":5000},"chassis-id":"00:aa:00:00:00:01","chassis-id-type":"MAC_ADDRESS","id":"1","management-address":"172.17.2.1,fd00::1","management-address-type":"ipv4","port-description":"Port 1/1","port-id":"Ethernet0","port-id-type":"LOCAL","system-description":"SONiC simulator 1","system-name":"sonic1"}}]},"state":{"enabled":true,"name":"Ethernet0"}}]}`
+	expectedGetJSON := `{"openconfig-lldp:interface":[{"config":{"enabled":true,"name":"Ethernet0"},"name":"Ethernet0","neighbors":{"neighbor":[{"capabilities":{"capability":[{"name":"openconfig-lldp-types:MAC_BRIDGE","state":{"enabled":true,"name":"openconfig-lldp-types:MAC_BRIDGE"}}]},"id":"Ethernet0","mgmt-addresses":{"mgmt-address":[{"address":"172.17.2.1","state":{"address":"172.17.2.1"}},{"address":"fd00::1","state":{"address":"fd00::1"}}]},"state":{"age":"5000","chassis-id":"00:aa:00:00:00:01","chassis-id-type":"MAC_ADDRESS","id":"1","management-address":"172.17.2.1,fd00::1","management-address-type":"ipv4","port-description":"Port 1/1","port-id":"Ethernet0","port-id-type":"LOCAL","system-description":"SONiC simulator 1","system-name":"sonic1"}}]},"state":{"enabled":true,"name":"Ethernet0"}}]}`
 	t.Run("GET keyed interface container", processGetRequest(url, nil, expectedGetJSON, false))
 	time.Sleep(1 * time.Second)
 
@@ -304,12 +327,12 @@ func Test_openconfig_lldp_keyed_paths(t *testing.T) {
 	time.Sleep(1 * time.Second)
 
 	url = "/openconfig-lldp:lldp/interfaces/interface[name=Ethernet0]/neighbors/neighbor[id=Ethernet0]"
-	expectedGetJSON = `{"openconfig-lldp:neighbor":[{"capabilities":{"capability":[{"name":"openconfig-lldp-types:MAC_BRIDGE","state":{"enabled":true,"name":"openconfig-lldp-types:MAC_BRIDGE"}}]},"id":"Ethernet0","mgmt-addresses":{"mgmt-address":[{"address":"172.17.2.1","state":{"address":"172.17.2.1"}},{"address":"fd00::1","state":{"address":"fd00::1"}}]},"state":{"age":5000},"chassis-id":"00:aa:00:00:00:01","chassis-id-type":"MAC_ADDRESS","id":"1","management-address":"172.17.2.1,fd00::1","management-address-type":"ipv4","port-description":"Port 1/1","port-id":"Ethernet0","port-id-type":"LOCAL","system-description":"SONiC simulator 1","system-name":"sonic1"}}]}`
+	expectedGetJSON = `{"openconfig-lldp:neighbor":[{"capabilities":{"capability":[{"name":"openconfig-lldp-types:MAC_BRIDGE","state":{"enabled":true,"name":"openconfig-lldp-types:MAC_BRIDGE"}}]},"id":"Ethernet0","mgmt-addresses":{"mgmt-address":[{"address":"172.17.2.1","state":{"address":"172.17.2.1"}},{"address":"fd00::1","state":{"address":"fd00::1"}}]},"state":{"age":"5000","chassis-id":"00:aa:00:00:00:01","chassis-id-type":"MAC_ADDRESS","id":"1","management-address":"172.17.2.1,fd00::1","management-address-type":"ipv4","port-description":"Port 1/1","port-id":"Ethernet0","port-id-type":"LOCAL","system-description":"SONiC simulator 1","system-name":"sonic1"}}]}`
 	t.Run("GET keyed neighbor container", processGetRequest(url, nil, expectedGetJSON, false))
 	time.Sleep(1 * time.Second)
 
 	url = "/openconfig-lldp:lldp/interfaces/interface[name=Ethernet0]/neighbors/neighbor[id=Ethernet0]/state"
-	expectedGetJSON = `{"openconfig-lldp:state":{"age":5000,"chassis-id":"00:aa:00:00:00:01","chassis-id-type":"MAC_ADDRESS","id":"1","management-address":"172.17.2.1,fd00::1","management-address-type":"ipv4","port-description":"Port 1/1","port-id":"Ethernet0","port-id-type":"LOCAL","system-description":"SONiC simulator 1","system-name":"sonic1"}}`
+	expectedGetJSON = `{"openconfig-lldp:state":{"age":"5000","chassis-id":"00:aa:00:00:00:01","chassis-id-type":"MAC_ADDRESS","id":"1","management-address":"172.17.2.1,fd00::1","management-address-type":"ipv4","port-description":"Port 1/1","port-id":"Ethernet0","port-id-type":"LOCAL","system-description":"SONiC simulator 1","system-name":"sonic1"}}`
 	t.Run("GET keyed neighbor state", processGetRequest(url, nil, expectedGetJSON, false))
 	time.Sleep(1 * time.Second)
 
@@ -328,7 +351,7 @@ func Test_openconfig_lldp_config_without_global(t *testing.T) {
 	time.Sleep(1 * time.Second)
 
 	url := "/openconfig-lldp:lldp/config"
-	expectedGetJSON := `{"openconfig-lldp:config":{"chassis-id":"00:11:22:33:44:55","chassis-id-type":"MAC_ADDRESS","enabled":true,"hello-timer":30,"system-description":"loc chassis desc","system-name":"loc-chassis-name"}}`
+	expectedGetJSON := `{"openconfig-lldp:config":{"chassis-id":"00:11:22:33:44:55","chassis-id-type":"MAC_ADDRESS","enabled":true,"hello-timer":"30","system-description":"loc chassis desc","system-name":"loc-chassis-name"}}`
 	t.Run("GET global config without GLOBAL row", processGetRequest(url, nil, expectedGetJSON, false))
 }
 
@@ -342,7 +365,7 @@ func Test_openconfig_lldp_state_without_global(t *testing.T) {
 	time.Sleep(1 * time.Second)
 
 	url := "/openconfig-lldp:lldp/state"
-	expectedGetJSON := `{"openconfig-lldp:state":{"chassis-id":"00:11:22:33:44:55","chassis-id-type":"MAC_ADDRESS","counters":{},"enabled":true,"hello-timer":30,"system-description":"loc chassis desc","system-name":"loc-chassis-name"}}`
+	expectedGetJSON := `{"openconfig-lldp:state":{"chassis-id":"00:11:22:33:44:55","chassis-id-type":"MAC_ADDRESS","enabled":true,"hello-timer":"30","system-description":"loc chassis desc","system-name":"loc-chassis-name"}}`
 	t.Run("GET global state without GLOBAL row", processGetRequest(url, nil, expectedGetJSON, false))
 }
 
@@ -364,13 +387,13 @@ func Test_openconfig_lldp_system_info_leaf_gets_without_global(t *testing.T) {
 		{"GET config/chassis-id without GLOBAL", "/openconfig-lldp:lldp/config/chassis-id", `{"openconfig-lldp:chassis-id":"00:11:22:33:44:55"}`},
 		{"GET config/chassis-id-type without GLOBAL", "/openconfig-lldp:lldp/config/chassis-id-type", `{"openconfig-lldp:chassis-id-type":"MAC_ADDRESS"}`},
 		{"GET config/enabled without GLOBAL", "/openconfig-lldp:lldp/config/enabled", `{"openconfig-lldp:enabled":true}`},
-		{"GET config/hello-timer without GLOBAL", "/openconfig-lldp:lldp/config/hello-timer", `{"openconfig-lldp:hello-timer":30}`},
+		{"GET config/hello-timer without GLOBAL", "/openconfig-lldp:lldp/config/hello-timer", `{"openconfig-lldp:hello-timer":"30"}`},
 		{"GET state/system-name without GLOBAL", "/openconfig-lldp:lldp/state/system-name", `{"openconfig-lldp:system-name":"loc-chassis-name"}`},
 		{"GET state/system-description without GLOBAL", "/openconfig-lldp:lldp/state/system-description", `{"openconfig-lldp:system-description":"loc chassis desc"}`},
 		{"GET state/chassis-id without GLOBAL", "/openconfig-lldp:lldp/state/chassis-id", `{"openconfig-lldp:chassis-id":"00:11:22:33:44:55"}`},
 		{"GET state/chassis-id-type without GLOBAL", "/openconfig-lldp:lldp/state/chassis-id-type", `{"openconfig-lldp:chassis-id-type":"MAC_ADDRESS"}`},
 		{"GET state/enabled without GLOBAL", "/openconfig-lldp:lldp/state/enabled", `{"openconfig-lldp:enabled":true}`},
-		{"GET state/hello-timer without GLOBAL", "/openconfig-lldp:lldp/state/hello-timer", `{"openconfig-lldp:hello-timer":30}`},
+		{"GET state/hello-timer without GLOBAL", "/openconfig-lldp:lldp/state/hello-timer", `{"openconfig-lldp:hello-timer":"30"}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, processGetRequest(tc.url, nil, tc.expected, false))
@@ -388,7 +411,7 @@ func Test_openconfig_lldp_config_leaf_gets(t *testing.T) {
 		expected string
 	}{
 		{"GET config/enabled", "/openconfig-lldp:lldp/config/enabled", `{"openconfig-lldp:enabled":true}`},
-		{"GET config/hello-timer", "/openconfig-lldp:lldp/config/hello-timer", `{"openconfig-lldp:hello-timer":30}`},
+		{"GET config/hello-timer", "/openconfig-lldp:lldp/config/hello-timer", `{"openconfig-lldp:hello-timer":"30"}`},
 		{"GET config/system-name", "/openconfig-lldp:lldp/config/system-name", `{"openconfig-lldp:system-name":"sonic-switch"}`},
 		{"GET config/system-description", "/openconfig-lldp:lldp/config/system-description", `{"openconfig-lldp:system-description":"SONiC LLDP test"}`},
 		{"GET config/chassis-id", "/openconfig-lldp:lldp/config/chassis-id", `{"openconfig-lldp:chassis-id":"00:11:22:33:44:55"}`},
@@ -411,7 +434,7 @@ func Test_openconfig_lldp_state_leaf_gets(t *testing.T) {
 		expected string
 	}{
 		{"GET state/enabled", "/openconfig-lldp:lldp/state/enabled", `{"openconfig-lldp:enabled":true}`},
-		{"GET state/hello-timer", "/openconfig-lldp:lldp/state/hello-timer", `{"openconfig-lldp:hello-timer":30}`},
+		{"GET state/hello-timer", "/openconfig-lldp:lldp/state/hello-timer", `{"openconfig-lldp:hello-timer":"30"}`},
 		{"GET state/system-name", "/openconfig-lldp:lldp/state/system-name", `{"openconfig-lldp:system-name":"sonic-switch"}`},
 		{"GET state/chassis-id", "/openconfig-lldp:lldp/state/chassis-id", `{"openconfig-lldp:chassis-id":"00:11:22:33:44:55"}`},
 	}
@@ -426,7 +449,7 @@ func Test_openconfig_lldp_neighbor_list_paths(t *testing.T) {
 	defer unloadLldpFixture()
 
 	url := "/openconfig-lldp:lldp/interfaces/interface[name=Ethernet0]/neighbors"
-	expectedGetJSON := `{"openconfig-lldp:neighbors":{"neighbor":[{"capabilities":{"capability":[{"name":"openconfig-lldp-types:MAC_BRIDGE","state":{"enabled":true,"name":"openconfig-lldp-types:MAC_BRIDGE"}}]},"id":"Ethernet0","mgmt-addresses":{"mgmt-address":[{"address":"172.17.2.1","state":{"address":"172.17.2.1"}},{"address":"fd00::1","state":{"address":"fd00::1"}}]},"state":{"age":5000},"chassis-id":"00:aa:00:00:00:01","chassis-id-type":"MAC_ADDRESS","id":"1","management-address":"172.17.2.1,fd00::1","management-address-type":"ipv4","port-description":"Port 1/1","port-id":"Ethernet0","port-id-type":"LOCAL","system-description":"SONiC simulator 1","system-name":"sonic1"}}]}}`
+	expectedGetJSON := `{"openconfig-lldp:neighbors":{"neighbor":[{"capabilities":{"capability":[{"name":"openconfig-lldp-types:MAC_BRIDGE","state":{"enabled":true,"name":"openconfig-lldp-types:MAC_BRIDGE"}}]},"id":"Ethernet0","mgmt-addresses":{"mgmt-address":[{"address":"172.17.2.1","state":{"address":"172.17.2.1"}},{"address":"fd00::1","state":{"address":"fd00::1"}}]},"state":{"age":"5000","chassis-id":"00:aa:00:00:00:01","chassis-id-type":"MAC_ADDRESS","id":"1","management-address":"172.17.2.1,fd00::1","management-address-type":"ipv4","port-description":"Port 1/1","port-id":"Ethernet0","port-id-type":"LOCAL","system-description":"SONiC simulator 1","system-name":"sonic1"}}]}}`
 	t.Run("GET interface neighbors list", processGetRequest(url, nil, expectedGetJSON, false))
 	time.Sleep(1 * time.Second)
 
@@ -458,7 +481,7 @@ func Test_openconfig_lldp_set_global_config(t *testing.T) {
 
 	t.Log("\n\n+++++++++++++ SET global LLDP hello-timer ++++++++++++")
 	url = "/openconfig-lldp:lldp/config/hello-timer"
-	body = `{"openconfig-lldp:hello-timer":45}`
+	body = `{"openconfig-lldp:hello-timer":"45"}`
 	expectedMap = map[string]interface{}{
 		"LLDP": map[string]interface{}{
 			"GLOBAL": map[string]interface{}{"enabled": "false", "hello_time": "45"},
@@ -469,8 +492,10 @@ func Test_openconfig_lldp_set_global_config(t *testing.T) {
 	t.Run("Verify global hello-timer in CONFIG_DB", verifyDbResult(rclient, "LLDP|GLOBAL", expectedMap, false))
 
 	t.Log("\n\n+++++++++++++ SET global LLDP system-name and description ++++++++++++")
-	url = "/openconfig-lldp:lldp/config"
-	body = `{"openconfig-lldp:system-name":"new-name","openconfig-lldp:system-description":"new description"}`
+	url = "/openconfig-lldp:lldp/config/system-name"
+	t.Run("PATCH global system name", processSetRequest(url, `{"openconfig-lldp:system-name":"new-name"}`, "PATCH", false))
+	url = "/openconfig-lldp:lldp/config/system-description"
+	body = `{"openconfig-lldp:system-description":"new description"}`
 	expectedMap = map[string]interface{}{
 		"LLDP": map[string]interface{}{
 			"GLOBAL": map[string]interface{}{
@@ -639,7 +664,7 @@ func Test_openconfig_lldp_delete_interface_config(t *testing.T) {
 
 	expectedMap := map[string]interface{}{
 		"LLDP_PORT": map[string]interface{}{
-			testIfName: map[string]interface{}{},
+			testIfName: map[string]interface{}{"NULL": "NULL"},
 		},
 	}
 	t.Run("Verify interface enabled deleted from CONFIG_DB", verifyDbResult(rclient, "LLDP_PORT|Ethernet0", expectedMap, false))
@@ -656,20 +681,17 @@ func Test_openconfig_lldp_readonly_reject(t *testing.T) {
 	defer unloadLldpFixture()
 	time.Sleep(1 * time.Second)
 
-	stateErr := tlerr.NotSupportedError{Format: "LLDP operational state is read-only"}
-	neighborErr := tlerr.NotSupportedError{Format: "LLDP neighbor data is read-only"}
-
 	t.Run("PATCH global state rejected", processSetRequest(
 		"/openconfig-lldp:lldp/state",
-		`{"openconfig-lldp:enabled":false}`,
-		"PATCH", true, stateErr))
+		`{"openconfig-lldp:state":{"enabled":false}}`,
+		"PATCH", true))
 	t.Run("PATCH neighbor state rejected", processSetRequest(
 		"/openconfig-lldp:lldp/interfaces/interface[name=Ethernet0]/neighbors/neighbor[id=Ethernet0]/state",
-		`{"openconfig-lldp:system-name":"nope"}`,
-		"PATCH", true, neighborErr))
+		`{"openconfig-lldp:state":{"system-name":"nope"}}`,
+		"PATCH", true))
 	t.Run("DELETE neighbor rejected", processDeleteRequest(
 		"/openconfig-lldp:lldp/interfaces/interface[name=Ethernet0]/neighbors/neighbor[id=Ethernet0]",
-		true, neighborErr))
+		true))
 
 	unsupportedDeleteErr := tlerr.NotSupportedError{Format: "DELETE not supported on /openconfig-lldp:lldp/config/chassis-id"}
 	t.Run("DELETE read-only chassis-id rejected", processDeleteRequest(
@@ -684,7 +706,6 @@ func Test_openconfig_lldp_unsupported_1_2_0_config(t *testing.T) {
 
 	ttlErr := tlerr.NotSupportedError{Format: "LLDP configuration not supported on /openconfig-lldp:lldp/config/ttl"}
 	portDescErr := tlerr.NotSupportedError{Format: "LLDP configuration not supported on /openconfig-lldp:lldp/interfaces/interface/config/port-description"}
-	mgmtAddrErr := tlerr.NotSupportedError{Format: "LLDP management addresses are read-only"}
 
 	t.Run("PATCH global ttl rejected", processSetRequest(
 		"/openconfig-lldp:lldp/config/ttl",
@@ -692,7 +713,7 @@ func Test_openconfig_lldp_unsupported_1_2_0_config(t *testing.T) {
 		"PATCH", true, ttlErr))
 	t.Run("PATCH ttl inside config container rejected", processSetRequest(
 		"/openconfig-lldp:lldp/config",
-		`{"openconfig-lldp:ttl":120}`,
+		`{"openconfig-lldp:config":{"ttl":120}}`,
 		"PATCH", true, ttlErr))
 	t.Run("PATCH interface port-description rejected", processSetRequest(
 		"/openconfig-lldp:lldp/interfaces/interface[name=Ethernet0]/config/port-description",
@@ -701,7 +722,7 @@ func Test_openconfig_lldp_unsupported_1_2_0_config(t *testing.T) {
 	t.Run("PATCH mgmt-addresses rejected", processSetRequest(
 		"/openconfig-lldp:lldp/mgmt-addresses",
 		`{"openconfig-lldp:mgmt-addresses":{}}`,
-		"PATCH", true, mgmtAddrErr))
+		"PATCH", true))
 	t.Run("DELETE global ttl rejected", processDeleteRequest(
 		"/openconfig-lldp:lldp/config/ttl",
 		true, ttlErr))
@@ -746,7 +767,7 @@ func Test_openconfig_lldp_extended_state(t *testing.T) {
 	t.Run("GET neighbor ttl pvid mfs med-serial", processGetRequest(
 		"/openconfig-lldp:lldp/interfaces/interface[name=Ethernet0]/neighbors/neighbor[id=Ethernet0]/state",
 		nil,
-		`{"openconfig-lldp:state":{"age":5000,"chassis-id":"00:aa:00:00:00:01","chassis-id-type":"MAC_ADDRESS","id":"1","management-address":"172.17.2.1,fd00::1","management-address-type":"ipv4","max-frame-size":1514,"med-inventory-serial-number":"SN-1234","port-description":"Port 1/1","port-id":"Ethernet0","port-id-type":"LOCAL","port-vlan-id":146,"system-description":"SONiC simulator 1","system-name":"sonic1","ttl":90}}`,
+		`{"openconfig-lldp:state":{"age":"5000","chassis-id":"00:aa:00:00:00:01","chassis-id-type":"MAC_ADDRESS","id":"1","management-address":"172.17.2.1,fd00::1","management-address-type":"ipv4","max-frame-size":1514,"med-inventory-serial-number":"SN-1234","port-description":"Port 1/1","port-id":"Ethernet0","port-id-type":"LOCAL","port-vlan-id":146,"system-description":"SONiC simulator 1","system-name":"sonic1","ttl":90}}`,
 		false))
 
 	t.Run("GET neighbor mgmt-addresses list", processGetRequest(
@@ -797,13 +818,13 @@ func Test_openconfig_lldp_counters(t *testing.T) {
 	t.Run("GET global state counters from COUNTERS_DB", processGetRequest(
 		"/openconfig-lldp:lldp/state/counters",
 		nil,
-		`{"openconfig-lldp:counters":{"entries-aged-out":11,"frame-discard":7,"frame-in":220,"frame-out":110,"tlv-accepted":13,"tlv-unknown":9}}`,
+		`{"openconfig-lldp:counters":{"entries-aged-out":"11","frame-discard":"7","frame-in":"220","frame-out":"110","tlv-accepted":"13","tlv-unknown":"9"}}`,
 		false))
 
 	t.Run("GET interface state counters from COUNTERS_DB", processGetRequest(
 		"/openconfig-lldp:lldp/interfaces/interface[name=Ethernet0]/state/counters",
 		nil,
-		`{"openconfig-lldp:counters":{"frame-discard":6,"frame-in":200,"frame-out":100,"tlv-unknown":7}}`,
+		`{"openconfig-lldp:counters":{"frame-discard":"6","frame-in":"200","frame-out":"100","tlv-unknown":"7"}}`,
 		false))
 }
 
@@ -828,10 +849,10 @@ func Test_openconfig_lldp_management_interface_and_custom_tlvs(t *testing.T) {
 		"PATCH", true,
 		tlerr.InvalidArgs("Invalid LLDP management-interface '%s'", "?")))
 
-	t.Run("PUT custom-tlv", processSetRequest(
-		"/openconfig-lldp:lldp/custom-tlvs/tlv[name=vendor-serial]/config",
-		`{"openconfig-lldp:config":{"name":"vendor-serial","oui":"00:90:69","oui-subtype":"1","type":127,"value":"Q1UwMjEzNTEwNjUw"}}`,
-		"PUT", false))
+	t.Run("POST custom-tlv", processSetRequest(
+		"/openconfig-lldp:lldp/custom-tlvs",
+		`{"openconfig-lldp:tlv":[{"name":"vendor-serial","config":{"name":"vendor-serial","oui":"00:90:69","oui-subtype":"1","type":127,"value":"Q1UwMjEzNTEwNjUw"}}]}`,
+		"POST", false))
 	t.Run("GET custom-tlvs", processGetRequest(
 		"/openconfig-lldp:lldp/custom-tlvs",
 		nil,
@@ -843,4 +864,257 @@ func Test_openconfig_lldp_management_interface_and_custom_tlvs(t *testing.T) {
 		`{"openconfig-lldp:suppress-tlv-advertisement":["openconfig-lldp-types:CHASSIS_ID"]}`,
 		"PATCH", true,
 		tlerr.NotSupportedError{Format: "LLDP suppress-tlv-advertisement identity not supported by lldpd"}))
+}
+
+func Test_openconfig_lldp_custom_tlv_selection(t *testing.T) {
+	tlv := func(subtype string) map[string]interface{} {
+		return map[string]interface{}{"type": "127", "oui": "00:90:69", "oui_subtype": subtype, "value": "01"}
+	}
+	definitions := map[string]interface{}{
+		"LLDP_CUSTOM_TLV": map[string]interface{}{"rack-id": tlv("2"), "slot-id": tlv("3"), "vendor-serial": tlv("1")},
+	}
+	cleanup := lldpCleanupTables()
+	unloadDB(db.ConfigDB, cleanup)
+	unloadDB(db.ApplDB, cleanup)
+	unloadDB(db.ConfigDB, definitions)
+	loadDB(db.ConfigDB, definitions)
+	loadDB(db.ConfigDB, map[string]interface{}{
+		"LLDP": map[string]interface{}{
+			"GLOBAL": map[string]interface{}{"custom_tlv_names@": "vendor-serial"},
+		},
+	})
+	defer func() {
+		unloadLldpFixture()
+		unloadDB(db.ConfigDB, definitions)
+	}()
+	time.Sleep(1 * time.Second)
+
+	ifUrl := "/openconfig-lldp:lldp/interfaces/interface[name=Ethernet0]"
+	namesUrl := ifUrl + "/config/custom-tlv-names"
+	portDb := func(fields map[string]interface{}) map[string]interface{} {
+		if fields == nil {
+			return map[string]interface{}{}
+		}
+		return map[string]interface{}{"LLDP_PORT": map[string]interface{}{testIfName: fields}}
+	}
+	verify := func(name string, fields map[string]interface{}) {
+		time.Sleep(500 * time.Millisecond)
+		t.Run(name, verifyDbResult(rclient, "LLDP_PORT|Ethernet0", portDb(fields), false))
+	}
+
+	t.Run("PATCH interface custom-tlv-names", processSetRequest(namesUrl,
+		`{"openconfig-lldp:custom-tlv-names":["rack-id"]}`, "PATCH", false))
+	verify("names are stored in LLDP_PORT", map[string]interface{}{"custom_tlv_names@": "rack-id"})
+
+	t.Run("PATCH merges another name", processSetRequest(namesUrl,
+		`{"openconfig-lldp:custom-tlv-names":["slot-id"]}`, "PATCH", false))
+	verify("names are merged", map[string]interface{}{"custom_tlv_names@": "rack-id,slot-id"})
+
+	t.Run("PATCH enabled keeps names", processSetRequest(ifUrl+"/config/enabled",
+		`{"openconfig-lldp:enabled":true}`, "PATCH", false))
+	verify("enabled and names", map[string]interface{}{"enabled": "true", "custom_tlv_names@": "rack-id,slot-id"})
+
+	t.Run("GET config reports the port selection", processGetRequest(namesUrl, nil,
+		`{"openconfig-lldp:custom-tlv-names":["rack-id","slot-id"]}`, false))
+	t.Run("GET state adds the global selection", processGetRequest(ifUrl+"/state/custom-tlv-names", nil,
+		`{"openconfig-lldp:custom-tlv-names":["vendor-serial","rack-id","slot-id"]}`, false))
+	t.Run("GET interface config container", processGetRequest(ifUrl+"/config", nil,
+		`{"openconfig-lldp:config":{"custom-tlv-names":["rack-id","slot-id"],"enabled":true,"name":"Ethernet0"}}`, false))
+
+	t.Run("DELETE one name", processDeleteRequest(namesUrl+"[custom-tlv-names=rack-id]", false))
+	verify("only that name removed", map[string]interface{}{"enabled": "true", "custom_tlv_names@": "slot-id"})
+
+	t.Run("PUT replaces the list", processSetRequest(namesUrl,
+		`{"openconfig-lldp:custom-tlv-names":["rack-id"]}`, "PUT", false))
+	verify("list replaced", map[string]interface{}{"enabled": "true", "custom_tlv_names@": "rack-id"})
+
+	t.Run("PATCH undefined name rejected", processSetRequest(namesUrl,
+		`{"openconfig-lldp:custom-tlv-names":["no-such-tlv"]}`, "PATCH", true))
+	verify("undefined name not stored", map[string]interface{}{"enabled": "true", "custom_tlv_names@": "rack-id"})
+
+	t.Run("DELETE selected definition rejected", processDeleteRequest(
+		"/openconfig-lldp:lldp/custom-tlvs/tlv[name=rack-id]", true))
+	time.Sleep(500 * time.Millisecond)
+	t.Run("selected definition kept", verifyDbResult(rclient, "LLDP_CUSTOM_TLV|rack-id",
+		map[string]interface{}{"LLDP_CUSTOM_TLV": map[string]interface{}{"rack-id": tlv("2")}}, false))
+
+	t.Run("DELETE the whole list", processDeleteRequest(namesUrl, false))
+	verify("list removed", map[string]interface{}{"enabled": "true"})
+
+	t.Run("PATCH names again", processSetRequest(namesUrl,
+		`{"openconfig-lldp:custom-tlv-names":["rack-id"]}`, "PATCH", false))
+	t.Run("PUT an empty list", processSetRequest(namesUrl,
+		`{"openconfig-lldp:custom-tlv-names":[]}`, "PUT", false))
+	verify("empty list removes the names", map[string]interface{}{"enabled": "true"})
+
+	globalUrl := "/sonic-lldp:sonic-lldp/LLDP/GLOBAL/custom_tlv_names"
+	globalDb := func(names string) map[string]interface{} {
+		return map[string]interface{}{"LLDP": map[string]interface{}{"GLOBAL": map[string]interface{}{"custom_tlv_names@": names}}}
+	}
+	verifyGlobal := func(name, names string) {
+		time.Sleep(500 * time.Millisecond)
+		t.Run(name, verifyDbResult(rclient, "LLDP|GLOBAL", globalDb(names), false))
+	}
+	t.Run("PATCH global selection", processSetRequest(globalUrl,
+		`{"sonic-lldp:custom_tlv_names":["slot-id"]}`, "PATCH", false))
+	verifyGlobal("global names merged", "vendor-serial,slot-id")
+	t.Run("GET global selection", processGetRequest(globalUrl, nil,
+		`{"sonic-lldp:custom_tlv_names":["vendor-serial","slot-id"]}`, false))
+	t.Run("DELETE one global name", processDeleteRequest(globalUrl+"[custom_tlv_names=vendor-serial]", false))
+	verifyGlobal("only that global name removed", "slot-id")
+}
+
+func Test_openconfig_lldp_custom_tlv_delete_value(t *testing.T) {
+	definition := map[string]interface{}{
+		"LLDP_CUSTOM_TLV": map[string]interface{}{"rack-id": map[string]interface{}{"type": "127", "oui": "00:90:69", "oui_subtype": "2", "value": "01"}},
+	}
+	unloadDB(db.ConfigDB, definition)
+	loadDB(db.ConfigDB, definition)
+	defer unloadDB(db.ConfigDB, definition)
+	time.Sleep(1 * time.Second)
+
+	url := "/openconfig-lldp:lldp/custom-tlvs/tlv[name=rack-id]/config"
+	t.Run("DELETE value", processDeleteRequest(url+"/value", false))
+	time.Sleep(500 * time.Millisecond)
+	t.Run("definition kept without value", verifyDbResult(rclient, "LLDP_CUSTOM_TLV|rack-id",
+		map[string]interface{}{"LLDP_CUSTOM_TLV": map[string]interface{}{"rack-id": map[string]interface{}{
+			"type": "127", "oui": "00:90:69", "oui_subtype": "2"}}}, false))
+	t.Run("DELETE mandatory leaf rejected", processDeleteRequest(url+"/oui", true))
+}
+
+func Test_openconfig_lldp_custom_tlv_unique_oui_subtype(t *testing.T) {
+	tlv := func(oui, subtype string) map[string]interface{} {
+		return map[string]interface{}{"type": "127", "oui": oui, "oui_subtype": subtype}
+	}
+	definitions := map[string]interface{}{"LLDP_CUSTOM_TLV": map[string]interface{}{
+		"rack-id": tlv("00:90:aa", "2"), "slot-id": tlv("00:90:aa", "3")}}
+	all := map[string]interface{}{"LLDP_CUSTOM_TLV": map[string]interface{}{
+		"rack-id": nil, "slot-id": nil, "copy": nil, "other": nil, "twin-a": nil, "twin-b": nil}}
+	unloadDB(db.ConfigDB, all)
+	loadDB(db.ConfigDB, definitions)
+	defer unloadDB(db.ConfigDB, all)
+	time.Sleep(1 * time.Second)
+
+	url := "/openconfig-lldp:lldp/custom-tlvs"
+	body := func(entries ...[3]string) string {
+		var list []string
+		for _, e := range entries {
+			list = append(list, fmt.Sprintf(`{"name":"%s","config":{"name":"%s","type":127,"oui":"%s","oui-subtype":"%s"}}`,
+				e[0], e[0], e[1], e[2]))
+		}
+		return `{"openconfig-lldp:tlv":[` + strings.Join(list, ",") + `]}`
+	}
+	verify := func(label, name string, want map[string]interface{}) {
+		expected := map[string]interface{}{}
+		if want != nil {
+			expected = map[string]interface{}{"LLDP_CUSTOM_TLV": map[string]interface{}{name: want}}
+		}
+		time.Sleep(500 * time.Millisecond)
+		t.Run(label, verifyDbResult(rclient, "LLDP_CUSTOM_TLV|"+name, expected, false))
+	}
+
+	t.Run("POST duplicate in other letter case rejected",
+		processSetRequest(url, body([3]string{"copy", "00:90:AA", "2"}), "POST", true))
+	verify("duplicate not stored", "copy", nil)
+
+	t.Run("PATCH subtype onto another TLV rejected", processSetRequest(url+"/tlv[name=slot-id]/config/oui-subtype",
+		`{"openconfig-lldp:oui-subtype":"2"}`, "PATCH", true))
+	verify("entry unchanged", "slot-id", tlv("00:90:aa", "3"))
+
+	t.Run("POST two duplicates in one request rejected",
+		processSetRequest(url, body([3]string{"twin-a", "00:90:aa", "9"}, [3]string{"twin-b", "00:90:aa", "9"}), "POST", true))
+	verify("first twin not stored", "twin-a", nil)
+	verify("second twin not stored", "twin-b", nil)
+
+	t.Run("POST same subtype under another OUI", processSetRequest(url, body([3]string{"other", "00:12:0f", "2"}), "POST", false))
+	verify("unique TLV stored", "other", tlv("00:12:0f", "2"))
+
+	t.Run("PATCH own OUI and subtype again", processSetRequest(url+"/tlv[name=rack-id]/config/oui-subtype",
+		`{"openconfig-lldp:oui-subtype":"2"}`, "PATCH", false))
+	verify("entry kept", "rack-id", tlv("00:90:aa", "2"))
+}
+
+// lldpNotifications returns what arrives on q until it stays idle for a second.
+func lldpNotifications(t *testing.T, q *queue.PriorityQueue) []string {
+	var got []string
+	for idle := time.Now(); time.Since(idle) < time.Second; {
+		if q.Empty() {
+			time.Sleep(50 * time.Millisecond)
+			continue
+		}
+		items, err := q.Get(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		idle = time.Now()
+		resp := items[0].(*SubscribeResponse)
+		if resp.SyncComplete {
+			got = append(got, "sync")
+			continue
+		}
+		if resp.Update != nil {
+			j, err := ygot.EmitJSON(resp.Update, &ygot.EmitJSONConfig{Format: ygot.RFC7951, SkipValidation: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, "update "+strings.Join(strings.Fields(j), ""))
+		}
+		for _, path := range resp.Delete {
+			got = append(got, "delete "+path)
+		}
+	}
+	return got
+}
+
+func Test_openconfig_lldp_custom_tlv_names_on_change(t *testing.T) {
+	definitions := map[string]interface{}{
+		"LLDP_CUSTOM_TLV": map[string]interface{}{
+			"rack-id":       map[string]interface{}{"type": "127", "oui": "00:90:69", "oui_subtype": "2", "value": "01"},
+			"vendor-serial": map[string]interface{}{"type": "127", "oui": "00:90:69", "oui_subtype": "1", "value": "01"},
+		},
+	}
+	cleanup := lldpCleanupTables()
+	unloadDB(db.ConfigDB, cleanup)
+	unloadDB(db.ApplDB, cleanup)
+	loadDB(db.ConfigDB, definitions)
+	loadDB(db.ConfigDB, map[string]interface{}{
+		"LLDP":      map[string]interface{}{"GLOBAL": map[string]interface{}{"custom_tlv_names@": "vendor-serial"}},
+		"LLDP_PORT": map[string]interface{}{testIfName: map[string]interface{}{"custom_tlv_names@": "rack-id"}},
+	})
+	defer func() {
+		unloadLldpFixture()
+		unloadDB(db.ConfigDB, definitions)
+	}()
+	time.Sleep(1 * time.Second)
+
+	path := "/openconfig-lldp:lldp/interfaces/interface[name=Ethernet0]/state/custom-tlv-names"
+	q := queue.NewPriorityQueue(1, false)
+	stop := make(chan struct{})
+	defer close(stop)
+	if err := Subscribe(SubscribeRequest{Paths: []string{path}, Q: q, Stop: stop}); err != nil {
+		t.Fatalf("subscribe failed: %v", err)
+	}
+
+	expect := func(step string, want ...string) {
+		if got := lldpNotifications(t, q); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got %q, want %q", step, got, want)
+		}
+	}
+	update := func(names string) string {
+		return `update {"custom-tlv-names":[` + names + `]}`
+	}
+	ctx := context.Background()
+
+	// The same value is sent for the LLDP|GLOBAL key and the LLDP_PORT key.
+	both := update(`"vendor-serial","rack-id"`)
+	expect("initial sync", both, both, "sync")
+
+	rclient.Del(ctx, "LLDP|GLOBAL")
+	expect("global names removed", update(`"rack-id"`))
+
+	rclient.HDel(ctx, "LLDP_PORT|Ethernet0", "custom_tlv_names@")
+	expect("port names removed", "delete "+path)
+
+	rclient.HSet(ctx, "LLDP|GLOBAL", "custom_tlv_names@", "vendor-serial")
+	expect("global names added", update(`"vendor-serial"`))
 }

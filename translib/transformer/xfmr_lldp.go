@@ -25,11 +25,12 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/Azure/sonic-mgmt-common/translib/db"
-	lvl "github.com/Azure/sonic-mgmt-common/translib/log"
+	"github.com/Azure/sonic-mgmt-common/translib/internal/apis"
 	"github.com/Azure/sonic-mgmt-common/translib/ocbinds"
 	"github.com/Azure/sonic-mgmt-common/translib/tlerr"
 	log "github.com/golang/glog"
@@ -87,6 +88,7 @@ const (
 	LLDP_CFG_SUPP_MGMT_ADDR_TLV = "supp_mgmt_address_tlv"
 	LLDP_CFG_SUPP_SYS_CAP_TLV   = "supp_system_capabilities_tlv"
 	LLDP_CFG_MGMT_INTERFACE     = "mgmt_addr_interface"
+	LLDP_CFG_CUSTOM_TLV_NAMES   = "custom_tlv_names"
 
 	LLDP_CUSTOM_TLV_TABLE   = "LLDP_CUSTOM_TLV"
 	LLDP_CUSTOM_TLV_TYPE    = "type"
@@ -191,16 +193,12 @@ func rejectUnsupportedLldpGlobalConfig(path string, cfg *ocbinds.OpenconfigLldp_
 
 func rejectUnsupportedLldpInterfaceConfig(path string, cfg interface{}) error {
 	switch path {
-	case LLDP_INTERFACE + "/config/port-description",
-		LLDP_INTERFACE + "/config/custom-tlv-names":
+	case LLDP_INTERFACE + "/config/port-description":
 		return tlerr.NotSupported("LLDP configuration not supported on " + path)
 	}
 	if path == LLDP_INTERFACE+"/config" || path == LLDP_INTERFACE || path == LLDP_INTERFACES {
 		if lldpYgotFieldSet(cfg, "PortDescription") {
 			return tlerr.NotSupported("LLDP configuration not supported on " + LLDP_INTERFACE + "/config/port-description")
-		}
-		if lldpYgotFieldSet(cfg, "CustomTlvNames") {
-			return tlerr.NotSupported("LLDP configuration not supported on " + LLDP_INTERFACE + "/config/custom-tlv-names")
 		}
 	}
 	return nil
@@ -820,9 +818,28 @@ func fillInterfaceConfig(ifInfo *ocbinds.OpenconfigLldp_Lldp_Interfaces_Interfac
 	} else {
 		ifInfo.Config.Enabled = boolPtr(defaultEnabled)
 	}
+	if names := portEntry.GetList(LLDP_CFG_CUSTOM_TLV_NAMES); len(names) != 0 {
+		ifInfo.Config.CustomTlvNames = names
+	}
 }
 
-func fillInterfaceState(ifInfo *ocbinds.OpenconfigLldp_Lldp_Interfaces_Interface, portEntry db.Value, includeCounters bool) {
+// effectiveCustomTlvNames lists the custom TLVs a port advertises: the ones
+// selected in LLDP|GLOBAL for every port, then the ones selected for this port.
+func effectiveCustomTlvNames(globalEntry, portEntry db.Value) []string {
+	var names []string
+	seen := make(map[string]bool)
+	for _, entry := range []db.Value{globalEntry, portEntry} {
+		for _, name := range entry.GetList(LLDP_CFG_CUSTOM_TLV_NAMES) {
+			if !seen[name] {
+				seen[name] = true
+				names = append(names, name)
+			}
+		}
+	}
+	return names
+}
+
+func fillInterfaceState(ifInfo *ocbinds.OpenconfigLldp_Lldp_Interfaces_Interface, portEntry, globalEntry db.Value, includeCounters bool) {
 	if ifInfo == nil || ifInfo.Name == nil {
 		return
 	}
@@ -837,6 +854,7 @@ func fillInterfaceState(ifInfo *ocbinds.OpenconfigLldp_Lldp_Interfaces_Interface
 	} else {
 		ifInfo.State.Enabled = boolPtr(defaultEnabled)
 	}
+	ifInfo.State.CustomTlvNames = effectiveCustomTlvNames(globalEntry, portEntry)
 	if includeCounters && ifInfo.State.Counters == nil {
 		ifInfo.State.Counters = &ocbinds.OpenconfigLldp_Lldp_Interfaces_Interface_State_Counters{}
 	}
@@ -1243,7 +1261,6 @@ var YangToDb_lldp_custom_tlvs_xfmr SubTreeXfmrYangToDb = func(inParams XfmrParam
 	res := map[string]map[string]db.Value{LLDP_CUSTOM_TLV_TABLE: tlvOps}
 
 	isList := targetUriPath == LLDP_CUSTOM_TLVS
-	isItem := strings.HasPrefix(targetUriPath, LLDP_CUSTOM_TLV)
 
 	if inParams.oper == DELETE {
 		if isList && name == "" {
@@ -1257,7 +1274,15 @@ var YangToDb_lldp_custom_tlvs_xfmr SubTreeXfmrYangToDb = func(inParams XfmrParam
 			return res, nil
 		}
 		if name != "" {
-			tlvOps[name] = db.Value{}
+			switch targetUriPath {
+			case LLDP_CUSTOM_TLV, LLDP_CUSTOM_TLV + "/config":
+				tlvOps[name] = db.Value{}
+			case LLDP_CUSTOM_TLV + "/config/value":
+				// value is the only optional leaf; keep the definition.
+				tlvOps[name] = db.Value{Field: map[string]string{LLDP_CUSTOM_TLV_VALUE: ""}}
+			default:
+				return nil, tlerr.NotSupported("DELETE not supported on " + targetUriPath)
+			}
 			return res, nil
 		}
 		return nil, tlerr.NotSupported("DELETE not supported on " + targetUriPath)
@@ -1311,7 +1336,7 @@ var YangToDb_lldp_custom_tlvs_xfmr SubTreeXfmrYangToDb = func(inParams XfmrParam
 				return nil, err
 			}
 		}
-		return res, nil
+		return res, checkCustomTlvUnique(cfgDb, tlvOps, inParams.oper)
 	}
 
 	if name == "" {
@@ -1320,8 +1345,63 @@ var YangToDb_lldp_custom_tlvs_xfmr SubTreeXfmrYangToDb = func(inParams XfmrParam
 	if err := writeOne(name, items[name]); err != nil {
 		return nil, err
 	}
-	_ = isItem
-	return res, nil
+	return res, checkCustomTlvUnique(cfgDb, tlvOps, inParams.oper)
+}
+
+// checkCustomTlvUnique rejects a write that would leave two LLDP_CUSTOM_TLV
+// entries with the same OUI (compared ignoring case) and OUI subtype. writes is
+// keyed by TLV name; an entry without fields is being deleted.
+func checkCustomTlvUnique(cfgDb *db.DB, writes map[string]db.Value, oper Operation) error {
+	keys, err := getTableKeys(cfgDb, LLDP_CUSTOM_TLV_TABLE)
+	if err != nil {
+		return err
+	}
+	entries := map[string]map[string]string{}
+	for _, key := range keys {
+		entry, err := cfgDb.GetEntry(&db.TableSpec{Name: LLDP_CUSTOM_TLV_TABLE}, db.Key{Comp: []string{key}})
+		if err != nil {
+			return err
+		}
+		entries[key] = entry.Field
+	}
+
+	// Build the table as it will be after the write.
+	written := []string{}
+	for name, value := range writes {
+		if len(value.Field) == 0 {
+			delete(entries, name)
+			continue
+		}
+		fields := map[string]string{}
+		if oper != REPLACE {
+			for field, v := range entries[name] {
+				fields[field] = v
+			}
+		}
+		for field, v := range value.Field {
+			fields[field] = v
+		}
+		entries[name] = fields
+		written = append(written, name)
+	}
+
+	sort.Strings(written)
+	names := make([]string, 0, len(entries))
+	for name := range entries {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	for _, name := range written {
+		oui, subtype := entries[name][LLDP_CUSTOM_TLV_OUI], entries[name][LLDP_CUSTOM_TLV_SUBTYPE]
+		for _, other := range names {
+			if other != name && strings.EqualFold(entries[other][LLDP_CUSTOM_TLV_OUI], oui) &&
+				entries[other][LLDP_CUSTOM_TLV_SUBTYPE] == subtype {
+				return tlerr.InvalidArgs("LLDP custom-tlv %s already uses OUI %s subtype %s", other, oui, subtype)
+			}
+		}
+	}
+	return nil
 }
 
 var DbToYang_lldp_custom_tlvs_xfmr SubTreeXfmrDbToYang = func(inParams XfmrParams) error {
@@ -1434,6 +1514,11 @@ var YangToDb_lldp_interfaces_xfmr SubTreeXfmrYangToDb = func(inParams XfmrParams
 		switch {
 		case targetUriPath == LLDP_INTERFACE+"/config/enabled" && ifName != "":
 			portMap[ifName] = db.Value{Field: map[string]string{LLDP_CFG_ENABLED: ""}}
+		case targetUriPath == LLDP_INTERFACE+"/config/custom-tlv-names" && ifName != "":
+			// An empty value deletes the whole list; a leaf-list instance
+			// URI removes only that name.
+			item, _ := extractLeafListInstFromUri(inParams.requestUri)
+			portMap[ifName] = db.Value{Field: map[string]string{LLDP_CFG_CUSTOM_TLV_NAMES + "@": item}}
 		case (targetUriPath == LLDP_INTERFACE+"/config" || targetUriPath == LLDP_INTERFACE) && ifName != "":
 			portMap[ifName] = db.Value{}
 		case strings.HasPrefix(targetUriPath, LLDP_INTERFACE+"/neighbors"):
@@ -1458,13 +1543,20 @@ var YangToDb_lldp_interfaces_xfmr SubTreeXfmrYangToDb = func(inParams XfmrParams
 		if err := rejectUnsupportedLldpInterfaceConfig(targetUriPath, ifInfo.Config); err != nil {
 			return nil, err
 		}
-		if ifInfo.Config.Enabled == nil {
-			continue
+		entry := db.Value{Field: map[string]string{}}
+		if ifInfo.Config.Enabled != nil {
+			entry.Field[LLDP_CFG_ENABLED] = strconv.FormatBool(*ifInfo.Config.Enabled)
 		}
-		portMap[name] = db.Value{
-			Field: map[string]string{
-				LLDP_CFG_ENABLED: strconv.FormatBool(*ifInfo.Config.Enabled),
-			},
+		entry.SetList(LLDP_CFG_CUSTOM_TLV_NAMES, ifInfo.Config.CustomTlvNames)
+		if inParams.oper == REPLACE && targetUriPath == LLDP_INTERFACE+"/config/custom-tlv-names" &&
+			len(ifInfo.Config.CustomTlvNames) == 0 && inParams.subOpDataMap != nil {
+			// Replacing the list with an empty one removes the field.
+			inParams.subOpDataMap[DELETE] = &RedisDbMap{db.ConfigDB: {LLDP_PORT_TABLE: {
+				name: {Field: map[string]string{LLDP_CFG_CUSTOM_TLV_NAMES + "@": ""}},
+			}}}
+		}
+		if len(entry.Field) != 0 {
+			portMap[name] = entry
 		}
 	}
 	return res, nil
@@ -1515,6 +1607,31 @@ var Subscribe_lldp_interfaces_xfmr SubTreeXfmrSubscribe = func(inParams XfmrSubs
 	result.onChange = OnchangeEnable
 	result.nOpts = &notificationOpts{pType: OnChange}
 
+	// For a leaf subscription uri is the parent container, so the custom TLV
+	// leaf-lists are recognized from requestURI.
+	leafPath, err := getYangPathFromUri(NewPathInfo(inParams.requestURI).Path)
+	if err != nil {
+		return result, err
+	}
+	switch leafPath {
+	case LLDP_INTERFACE + "/config/custom-tlv-names":
+		handler := lldpCustomTlvNamesOnChange("config")
+		result.secDbDataMap = RedisDbYgNodeMap{
+			db.ConfigDB: {LLDP_PORT_TABLE: {ifName: handler}},
+		}
+		return result, nil
+	case LLDP_INTERFACE + "/state/custom-tlv-names":
+		// The state list also has the LLDP|GLOBAL names.
+		handler := lldpCustomTlvNamesOnChange("state")
+		result.secDbDataMap = RedisDbYgNodeMap{
+			db.ConfigDB: {
+				LLDP_PORT_TABLE: {ifName: handler},
+				LLDP_CFG_TABLE:  {LLDP_GLOBAL_KEY: handler},
+			},
+		}
+		return result, nil
+	}
+
 	// Path-based subscribe / parent-table mapping (same pattern as lacp_intfs_xfmr).
 	// Do not register both LLDP_ENTRY_TABLE and LLDP_PORT for keyed existence checks:
 	// verifyParentTblSubtree requires every returned table/key to exist, but interface
@@ -1550,6 +1667,40 @@ var Subscribe_lldp_interfaces_xfmr SubTreeXfmrSubscribe = func(inParams XfmrSubs
 	}
 
 	return result, nil
+}
+
+// lldpCustomTlvNamesOnChange notifies changes of the custom-tlv-names leaf-list
+// in the given interface container ("config" or "state"). A custom handler is
+// needed because an LLDP|GLOBAL change affects the state of every interface,
+// which a table to path mapping cannot express. translib reads the current value
+// of each updated path, and reports a delete when the list has become empty.
+func lldpCustomTlvNamesOnChange(container string) apis.ProcessOnChange {
+	return func(nc *apis.NotificationContext, sender apis.NotificationSender) {
+		oldNames := nc.OldValue.GetList(LLDP_CFG_CUSTOM_TLV_NAMES)
+		newNames := nc.NewValue.GetList(LLDP_CFG_CUSTOM_TLV_NAMES)
+		if strings.Join(oldNames, ",") == strings.Join(newNames, ",") {
+			return
+		}
+
+		var ifNames []string
+		if nc.Table.Name == LLDP_PORT_TABLE {
+			ifNames = []string{nc.Key.Get(0)}
+		} else {
+			ifName := NewPathInfo(apis.PathToString(nc.Path)).Var("name")
+			if ifName == "*" {
+				ifName = ""
+			}
+			ifNames = collectLldpInterfaceNames(nc.AllDb[db.ApplDB], nc.AllDb[db.ConfigDB],
+				nc.AllDb[db.CountersDB], ifName)
+		}
+
+		for _, ifName := range ifNames {
+			sender.Send(&apis.Notification{
+				Path:        fmt.Sprintf("%s[name=%s]/%s", LLDP_INTERFACE, ifName, container),
+				UpdatePaths: []string{"/custom-tlv-names"},
+			})
+		}
+	}
 }
 
 // DbToYangPath_lldp_interfaces_path_xfmr fills interface/name and neighbor/id
@@ -1713,6 +1864,11 @@ func populateLldpInterfaces(lldpObj *ocbinds.OpenconfigLldp_Lldp, appDb, cfgDb, 
 	skipNeighbors := strings.Contains(targetUriPath, "/config") ||
 		(strings.Contains(targetUriPath, "/state") && !strings.Contains(targetUriPath, "/neighbors"))
 
+	var globalEntry db.Value
+	if !neighOnly {
+		globalEntry, _ = getLldpGlobalConfigEntry(cfgDb)
+	}
+
 	for _, ifNameKey := range collectLldpInterfaceNames(appDb, cfgDb, countersDb, ifName) {
 		ifInfo, err := getOrCreateLldpInterface(lldpObj.Interfaces, ifNameKey)
 		if err != nil {
@@ -1722,7 +1878,7 @@ func populateLldpInterfaces(lldpObj *ocbinds.OpenconfigLldp_Lldp, appDb, cfgDb, 
 		portEntry, _ := getLldpPortEntry(cfgDb, ifNameKey)
 		if !neighOnly {
 			fillInterfaceConfig(ifInfo, portEntry)
-			fillInterfaceState(ifInfo, portEntry, includeCounters)
+			fillInterfaceState(ifInfo, portEntry, globalEntry, includeCounters)
 			countersEntry, _ := getLldpStatisticsEntry(countersDb, ifNameKey)
 			fillLldpInterfaceCounters(ifInfo, countersEntry, includeCounters)
 		}
@@ -1759,7 +1915,7 @@ func getLldpNeighborEntry(appDb *db.DB, ifName string) (db.Value, error) {
 func populateLldpNeighbor(ifInfo *ocbinds.OpenconfigLldp_Lldp_Interfaces_Interface, neighKey string, entry db.Value, capKey, targetUriPath string) error {
 	ngInfo, err := getOrCreateLldpNeighbor(ifInfo, neighKey)
 	if err != nil {
-		log.V(lvl.DEBUG).Info("Failed to create LLDP neighbor subtree: ", err)
+		log.V(3).Info("Failed to create LLDP neighbor subtree: ", err)
 		return err
 	}
 	if ngInfo.State == nil {

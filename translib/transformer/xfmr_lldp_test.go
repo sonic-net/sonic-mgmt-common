@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/Azure/sonic-mgmt-common/translib/db"
+	"github.com/Azure/sonic-mgmt-common/translib/internal/apis"
 	"github.com/Azure/sonic-mgmt-common/translib/ocbinds"
 )
 
@@ -186,6 +187,44 @@ func TestSubscribe_lldp_interfaces_paths(t *testing.T) {
 				if _, ok := out.dbDataMap[db.ConfigDB][LLDP_PORT_TABLE][tc.wantCfgKey]; !ok {
 					t.Fatalf("missing CONFIG_DB LLDP_PORT[%s]: %v", tc.wantCfgKey, out.dbDataMap)
 				}
+			}
+		})
+	}
+}
+
+func TestSubscribe_lldp_interfaces_custom_tlv_names(t *testing.T) {
+	const list = "/openconfig-lldp:lldp/interfaces/interface"
+	for _, tc := range []struct {
+		name      string
+		uri       string
+		container string
+		ifName    string
+		global    bool
+	}{
+		{"config", list + "[name=Ethernet0]", "config", "Ethernet0", false},
+		{"config wildcard", list, "config", "*", false},
+		{"state", list + "[name=Ethernet0]", "state", "Ethernet0", true},
+		{"state wildcard", list, "state", "*", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// For a leaf, translib passes the parent container as uri.
+			out, err := Subscribe_lldp_interfaces_xfmr(XfmrSubscInParams{
+				uri:        tc.uri + "/" + tc.container,
+				requestURI: tc.uri + "/" + tc.container + "/custom-tlv-names",
+				subscProc:  TRANSLATE_SUBSCRIBE,
+			})
+			if err != nil {
+				t.Fatalf("Subscribe_lldp_interfaces_xfmr failed: %v", err)
+			}
+			if out.isVirtualTbl || out.onChange != OnchangeEnable {
+				t.Fatalf("on_change not enabled: %+v", out)
+			}
+			tables := out.secDbDataMap[db.ConfigDB]
+			if _, ok := tables[LLDP_PORT_TABLE][tc.ifName].(apis.ProcessOnChange); !ok {
+				t.Fatalf("missing LLDP_PORT[%s] handler: %v", tc.ifName, tables)
+			}
+			if _, ok := tables[LLDP_CFG_TABLE][LLDP_GLOBAL_KEY]; ok != tc.global {
+				t.Fatalf("LLDP|GLOBAL mapped=%v, want %v", ok, tc.global)
 			}
 		})
 	}

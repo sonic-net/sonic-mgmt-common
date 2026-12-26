@@ -17,6 +17,12 @@ module openconfig-lldp-annot {
     description
         "OpenConfig LLDP YANG annotations for SONiC transformer framework.";
 
+    revision 2026-12-26 {
+        description
+            "Support per-interface custom-tlv-names, mapped to LLDP_PORT
+            custom_tlv_names.";
+    }
+
     revision 2026-09-10 {
         description
             "Add path transformers so gNMI subscribe can resolve wildcard
@@ -74,21 +80,14 @@ module openconfig-lldp-annot {
     }
 
     // Global custom-tlvs is config true in 1.2.0.
-    // custom-tlv-names leafrefs this list but lldpd custom TLVs are global only.
+    // Entries only define TLVs; interface custom-tlv-names (LLDP_PORT) and
+    // LLDP|GLOBAL custom_tlv_names select which ones are advertised.
     deviation /oc-lldp:lldp/oc-lldp:custom-tlvs {
         deviate add {
             sonic-ext:db-name "CONFIG_DB";
             sonic-ext:subtree-transformer "lldp_custom_tlvs_xfmr";
             sonic-ext:path-transformer "lldp_custom_tlvs_path_xfmr";
         }
-    }
-
-    deviation /oc-lldp:lldp/oc-lldp:interfaces/oc-lldp:interface/oc-lldp:config/oc-lldp:custom-tlv-names {
-        deviate not-supported;
-    }
-
-    deviation /oc-lldp:lldp/oc-lldp:interfaces/oc-lldp:interface/oc-lldp:state/oc-lldp:custom-tlv-names {
-        deviate not-supported;
     }
 
     deviation /oc-lldp:lldp/oc-lldp:config/oc-lldp:system-name {
