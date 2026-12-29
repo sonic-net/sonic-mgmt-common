@@ -23,7 +23,6 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
-	"regexp"
 	"strings"
 
 	cmn "github.com/Azure/sonic-mgmt-common/cvl/common"
@@ -946,21 +945,62 @@ func (c *CVL) addYangDataForMustExp(op cmn.CVLOperation, tableName string, oneEn
 	return CVL_SUCCESS
 }
 
+// compileXpath is xpath.MustCompile that logs the compile error MustCompile
+// swallows. The fallback expression evaluates to nothing, so the check always fails.
+func compileXpath(kind, table, expr string) *xpath.Expr {
+	exprTree, err := xpath.Compile(expr)
+	if err != nil {
+		CVL_LOG(ERROR, "Cannot compile %s expression on %s, it will always fail: %q: %v",
+			kind, table, expr, err)
+		return xpath.MustCompile(expr)
+	}
+	return exprTree
+}
+
+// joinPredicates rewrites adjacent predicates "][" as " and ", since the
+// xpath engine does not accept multiple predicates. String literals, such as
+// re-match() patterns, are copied unchanged.
+func joinPredicates(expr string) string {
+	var b strings.Builder
+	for i := 0; i < len(expr); i++ {
+		switch c := expr[i]; c {
+		case '\'', '"':
+			end := strings.IndexByte(expr[i+1:], c)
+			if end < 0 {
+				b.WriteString(expr[i:])
+				return b.String()
+			}
+			b.WriteString(expr[i : i+end+2])
+			i += end + 1
+		case ']':
+			j := i + 1
+			for j < len(expr) && expr[j] == ' ' {
+				j++
+			}
+			if j < len(expr) && expr[j] == '[' {
+				b.WriteString(" and ")
+				i = j
+			} else {
+				b.WriteByte(c)
+			}
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
 // Compile all must expression and save the expression tree
 func compileMustExps() {
-	reMultiPred := regexp.MustCompile(`\][ ]*\[`)
-
-	for _, tInfo := range modelInfo.tableInfo {
+	for tblName, tInfo := range modelInfo.tableInfo {
 		if tInfo.mustExpr == nil {
 			continue
 		}
 
-		// Replace multiple predicate using 'and' expressiona
-		// xpath engine not accepting multiple predicates
 		for _, mustExprArr := range tInfo.mustExpr {
 			for _, mustExpr := range mustExprArr {
-				mustExpr.exprTree = xpath.MustCompile(
-					reMultiPred.ReplaceAllString(mustExpr.expr, " and "))
+				mustExpr.exprTree = compileXpath("must", tblName,
+					joinPredicates(mustExpr.expr))
 			}
 		}
 	}
@@ -968,19 +1008,15 @@ func compileMustExps() {
 
 // Compile all when expression and save the expression tree
 func compileWhenExps() {
-	reMultiPred := regexp.MustCompile(`\][ ]*\[`)
-
-	for _, tInfo := range modelInfo.tableInfo {
+	for tblName, tInfo := range modelInfo.tableInfo {
 		if tInfo.whenExpr == nil {
 			continue
 		}
 
-		// Replace multiple predicate using 'and' expressiona
-		// xpath engine not accepting multiple predicates
 		for _, whenExprArr := range tInfo.whenExpr {
 			for _, whenExpr := range whenExprArr {
-				whenExpr.exprTree = xpath.MustCompile(
-					reMultiPred.ReplaceAllString(whenExpr.expr, " and "))
+				whenExpr.exprTree = compileXpath("when", tblName,
+					joinPredicates(whenExpr.expr))
 				//Store all YANG list used in the expression
 				whenExpr.yangListNames = getYangListNamesInExpr(whenExpr.expr)
 			}
@@ -989,9 +1025,7 @@ func compileWhenExps() {
 }
 
 func compileLeafRefPath() {
-	reMultiPred := regexp.MustCompile(`\][ ]*\[`)
-
-	for _, tInfo := range modelInfo.tableInfo {
+	for tblName, tInfo := range modelInfo.tableInfo {
 		if len(tInfo.leafRef) == 0 { //no leafref
 			continue
 		}
@@ -1015,10 +1049,10 @@ func compileLeafRefPath() {
 				if strings.Contains(leafRefArrItem.path, "[") &&
 					strings.Contains(leafRefArrItem.path, "]") {
 					//Compile the xpath in leafref
-					tmpExp := reMultiPred.ReplaceAllString(leafRefArrItem.path, " and ")
+					tmpExp := joinPredicates(leafRefArrItem.path)
 					//tmpExp = nodeName + " = " + tmpExp
 					tmpExp = "current() = " + tmpExp
-					leafRefArrItem.exprTree = xpath.MustCompile(tmpExp)
+					leafRefArrItem.exprTree = compileXpath("leafref", tblName, tmpExp)
 				}
 			}
 		}

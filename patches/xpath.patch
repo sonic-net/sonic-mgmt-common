@@ -1,5 +1,5 @@
 diff --git a/build.go b/build.go
-index 7172608..3e03fd3 100644
+index 7172608..e77b158 100644
 --- a/build.go
 +++ b/build.go
 @@ -55,7 +55,12 @@ func axisPredicate(root *axisNode) func(NodeNavigator) bool {
@@ -142,7 +142,7 @@ index 7172608..3e03fd3 100644
  	case "sum":
  		if len(root.Args) == 0 {
  			return nil, fmt.Errorf("xpath: sum(node-sets) function must with have parameters node-sets")
-@@ -594,6 +669,10 @@ func (b *builder) processFunction(root *functionNode, props *builderProp) (query
+@@ -594,6 +669,32 @@ func (b *builder) processFunction(root *functionNode, props *builderProp) (query
  			return nil, err
  		}
  		qyOutput = &functionQuery{Func: stringJoinFunc(input, arg1)}
@@ -150,10 +150,32 @@ index 7172608..3e03fd3 100644
 +		argQuery := &currentQuery{}
 +		qyOutput = &functionQuery{Input: argQuery, Func: currentFunc(argQuery)}
 +		b.setCaller(argQuery, qyOutput)
++	case "re-match":
++		// YANG 1.1 (RFC 7950 10.2.1): re-match(string, pattern)
++		if len(root.Args) != 2 {
++			return nil, errors.New("xpath: re-match function must have two parameters")
++		}
++		arg1, err := b.processNode(root.Args[0], flagsEnum.None, props)
++		if err != nil {
++			return nil, err
++		}
++		arg2, err := b.processNode(root.Args[1], flagsEnum.None, props)
++		if err != nil {
++			return nil, err
++		}
++		// Reject a bad literal pattern at compile time instead of at every evaluation.
++		if c, ok := arg2.(*constantQuery); ok {
++			if p, ok := c.Val.(string); ok {
++				if _, err := compileYangRegex(p); err != nil {
++					return nil, err
++				}
++			}
++		}
++		qyOutput = &functionQuery{Input: b.firstInput, Func: reMatchFunc(arg1, arg2)}
  	default:
  		return nil, fmt.Errorf("not yet support this function %s()", root.FuncName)
  	}
-@@ -660,6 +739,10 @@ func (b *builder) processOperator(root *operatorNode, props *builderProp) (query
+@@ -660,6 +761,10 @@ func (b *builder) processOperator(root *operatorNode, props *builderProp) (query
  		*props |= builderProps.NonFlat
  		qyOutput = &unionQuery{Left: left, Right: right}
  	}
@@ -164,7 +186,7 @@ index 7172608..3e03fd3 100644
  	return qyOutput, nil
  }
  
-@@ -690,7 +773,9 @@ func (b *builder) processNode(root node, flags flag, props *builderProp) (q quer
+@@ -690,7 +795,9 @@ func (b *builder) processNode(root node, flags flag, props *builderProp) (q quer
  		if err != nil {
  			return
  		}
@@ -176,10 +198,18 @@ index 7172608..3e03fd3 100644
  	}
  	b.parseDepth--
 diff --git a/func.go b/func.go
-index ffbee65..89bbe7e 100644
+index ffbee65..05c1aeb 100644
 --- a/func.go
 +++ b/func.go
-@@ -36,6 +36,13 @@ func predicate(q query) func(NodeNavigator) bool {
+@@ -4,6 +4,7 @@ import (
+ 	"errors"
+ 	"fmt"
+ 	"math"
++	"regexp"
+ 	"strconv"
+ 	"strings"
+ 	"sync"
+@@ -36,6 +37,61 @@ func predicate(q query) func(NodeNavigator) bool {
  	return func(NodeNavigator) bool { return true }
  }
  
@@ -190,14 +220,63 @@ index ffbee65..89bbe7e 100644
 +	}
 +}
 +
++// yangRegexCacheMax caps compiled patterns. Model patterns are fixed and few;
++// without a cap, a must whose pattern comes from user data could grow without
++// bound. Past the cap, patterns still compile but are not retained.
++const yangRegexCacheMax = 1024
++
++var (
++	yangRegexCache   sync.Map // pattern -> *regexp.Regexp
++	yangRegexCacheMu sync.Mutex
++	yangRegexCacheN  int
++)
++
++// compileYangRegex compiles a YANG pattern (an XML Schema regular expression,
++// implicitly anchored at both ends).
++func compileYangRegex(pattern string) (*regexp.Regexp, error) {
++	if re, ok := yangRegexCache.Load(pattern); ok {
++		return re.(*regexp.Regexp), nil
++	}
++	expr, err := translateXSDRegex(pattern)
++	if err == nil {
++		var re *regexp.Regexp
++		if re, err = regexp.Compile(expr); err == nil {
++			yangRegexCacheMu.Lock()
++			if yangRegexCacheN < yangRegexCacheMax {
++				if _, loaded := yangRegexCache.LoadOrStore(pattern, re); !loaded {
++					yangRegexCacheN++
++				}
++			}
++			yangRegexCacheMu.Unlock()
++			return re, nil
++		}
++	}
++	return nil, fmt.Errorf("xpath: re-match pattern %q: %v", pattern, err)
++}
++
++// reMatchFunc is the YANG 1.1 function re-match(string, pattern). Both
++// arguments are converted as by string(); an invalid pattern matches nothing.
++func reMatchFunc(arg1, arg2 query) func(query, iterator) interface{} {
++	return func(q query, t iterator) interface{} {
++		s := asString(t, functionArgs(arg1).Evaluate(t))
++		pattern := asString(t, functionArgs(arg2).Evaluate(t))
++		re, err := compileYangRegex(pattern)
++		if err != nil {
++			return false
++		}
++		return re.MatchString(s)
++	}
++}
++
  // positionFunc is a XPath Node Set functions position().
  func positionFunc() func(query, iterator) interface{} {
  	return func(q query, t iterator) interface{} {
-@@ -77,17 +84,43 @@ func lastFunc() func(query, iterator) interface{} {
+@@ -77,17 +133,43 @@ func lastFunc() func(query, iterator) interface{} {
  // countFunc is a XPath Node Set functions count(node-set).
  func countFunc(arg query) func(query, iterator) interface{} {
  	return func(_ query, t iterator) interface{} {
 -		var count = 0
+-		q := functionArgs(arg)
 +		var fQuery *functionQuery
 +		switch qtyp := arg.(type) {
 +		case *childQuery:
@@ -215,7 +294,6 @@ index ffbee65..89bbe7e 100644
 +		}
 +
 +		count := 0
--		q := functionArgs(arg)
 +		q := arg
  		test := predicate(q)
  		switch typ := q.Evaluate(t).(type) {
@@ -239,7 +317,7 @@ index ffbee65..89bbe7e 100644
  		return float64(count)
  	}
  }
-@@ -645,6 +678,9 @@ func functionArgs(q query) query {
+@@ -645,6 +727,9 @@ func functionArgs(q query) query {
  	if _, ok := q.(*functionQuery); ok {
  		return q
  	}
@@ -632,8 +710,8 @@ index 8c5535e..4a27f7a 100644
 +	Caller     query
 +	SFilter    scriptFilter
 +	execFilter bool // Execute filter only once during expression
- }
- 
++}
++
 +//Check for count("../TABLE_LIST"), count("../TABLE_LIST/field"),
 +//count("../TABLE_LIST[key='val']"), count ("../TABLE_LIST[key='val']/field")
 +func checkIfCountFunc(q query) (*functionQuery, string) {
@@ -698,8 +776,8 @@ index 8c5535e..4a27f7a 100644
 +		getDepDataClbk(depDataCtxt, []string{}, redisTblname+"|*", keyNames, "true", "", "")
 +	}
 +	c.setSonicFilterExecuted(true)
-+}
-+
+ }
+ 
 +func (c *childQuery) sonicName() *string                { return c.Name }
 +func (c *childQuery) sonicPrefix() *string              { return c.Prefix }
 +func (c *childQuery) sonicInput() query                 { return c.Input }
@@ -1183,3 +1261,724 @@ index 04bbe8d..654af18 100644
 +		logClbk(format, args...)
 +	}
 +}
+diff --git a/yangregex.go b/yangregex.go
+new file mode 100644
+index 0000000..a537840
+--- /dev/null
++++ b/yangregex.go
+@@ -0,0 +1,704 @@
++package xpath
++
++import (
++	"fmt"
++	"regexp"
++	"sort"
++	"strconv"
++	"strings"
++	"sync"
++	"unicode"
++)
++
++// XML Schema 1.0 regular expressions (Datatypes Appendix F) are the language
++// of YANG pattern and re-match() (RFC 7950 9.4.5, 10.2.1). Go RE2 differs:
++// '^' and '$' are ordinary characters, '.' excludes \r as well as \n, \d \w \s
++// have XML Schema meanings, and \i \c, \p{IsBlock} and class subtraction
++// exist. translateXSDRegex rewrites a pattern into an anchored RE2 expression
++// with every character class spelled out as explicit code point ranges, and
++// rejects syntax XML Schema does not allow.
++
++const maxRune = unicode.MaxRune
++
++// runeSet is a sorted list of disjoint, non-adjacent closed ranges.
++type runeSet [][2]rune
++
++func (s runeSet) normalize() runeSet {
++	if len(s) == 0 {
++		return s
++	}
++	sort.Slice(s, func(i, j int) bool { return s[i][0] < s[j][0] })
++	out := runeSet{s[0]}
++	for _, r := range s[1:] {
++		last := &out[len(out)-1]
++		if r[0] <= last[1]+1 {
++			if r[1] > last[1] {
++				last[1] = r[1]
++			}
++			continue
++		}
++		out = append(out, r)
++	}
++	return out
++}
++
++func (s runeSet) union(o runeSet) runeSet {
++	u := append(append(runeSet{}, s...), o...)
++	return u.normalize()
++}
++
++func (s runeSet) complement() runeSet {
++	var out runeSet
++	next := rune(0)
++	for _, r := range s {
++		if r[0] > next {
++			out = append(out, [2]rune{next, r[0] - 1})
++		}
++		next = r[1] + 1
++	}
++	if next <= maxRune {
++		out = append(out, [2]rune{next, maxRune})
++	}
++	return out
++}
++
++func (s runeSet) intersect(o runeSet) runeSet {
++	var out runeSet
++	for i, j := 0, 0; i < len(s) && j < len(o); {
++		lo, hi := s[i][0], s[i][1]
++		if o[j][0] > lo {
++			lo = o[j][0]
++		}
++		if o[j][1] < hi {
++			hi = o[j][1]
++		}
++		if lo <= hi {
++			out = append(out, [2]rune{lo, hi})
++		}
++		if s[i][1] < o[j][1] {
++			i++
++		} else {
++			j++
++		}
++	}
++	return out
++}
++
++func (s runeSet) subtract(o runeSet) runeSet {
++	return s.intersect(o.complement())
++}
++
++func setOf(ranges ...rune) runeSet {
++	var s runeSet
++	for i := 0; i+1 < len(ranges); i += 2 {
++		s = append(s, [2]rune{ranges[i], ranges[i+1]})
++	}
++	return s.normalize()
++}
++
++func setFromTable(t *unicode.RangeTable) runeSet {
++	var s runeSet
++	add := func(lo, hi, stride rune) {
++		if stride == 1 {
++			s = append(s, [2]rune{lo, hi})
++			return
++		}
++		for c := lo; c <= hi; c += stride {
++			s = append(s, [2]rune{c, c})
++		}
++	}
++	for _, r := range t.R16 {
++		add(rune(r.Lo), rune(r.Hi), rune(r.Stride))
++	}
++	for _, r := range t.R32 {
++		add(rune(r.Lo), rune(r.Hi), rune(r.Stride))
++	}
++	return s.normalize()
++}
++
++func (s runeSet) regex() string {
++	if len(s) == 0 {
++		return `[^\x00-\x{10FFFF}]`
++	}
++	var b strings.Builder
++	b.WriteByte('[')
++	for _, r := range s {
++		fmt.Fprintf(&b, `\x{%X}`, r[0])
++		if r[1] != r[0] {
++			fmt.Fprintf(&b, `-\x{%X}`, r[1])
++		}
++	}
++	b.WriteByte(']')
++	return b.String()
++}
++
++var (
++	unassignedOnce sync.Once
++	unassigned     runeSet
++	quantityRe     = regexp.MustCompile(`^([0-9]+)(,([0-9]*))?$`)
++)
++
++// category returns the code points of a Unicode general category. Go's
++// tables include Cn and put it in C only in some releases, so both are built
++// from the assigned categories here.
++func category(name string) (runeSet, bool) {
++	switch name {
++	case "Cn":
++		unassignedOnce.Do(func() {
++			var assigned runeSet
++			for n, t := range unicode.Categories {
++				if len(n) == 2 && n != "Cn" {
++					assigned = assigned.union(setFromTable(t))
++				}
++			}
++			unassigned = assigned.complement()
++		})
++		return unassigned, true
++	case "C":
++		s, _ := category("Cn")
++		for _, n := range []string{"Cc", "Cf", "Co", "Cs"} {
++			s = s.union(setFromTable(unicode.Categories[n]))
++		}
++		return s, true
++	}
++	t, ok := unicode.Categories[name]
++	if !ok || len(name) > 2 {
++		return nil, false
++	}
++	return setFromTable(t), true
++}
++
++// Block names from the XML Schema 1.0 Second Edition table (F.1.1).
++var xsdBlocks = map[string]runeSet{
++	"BasicLatin":                         setOf(0x0000, 0x007F),
++	"Latin-1Supplement":                  setOf(0x0080, 0x00FF),
++	"LatinExtended-A":                    setOf(0x0100, 0x017F),
++	"LatinExtended-B":                    setOf(0x0180, 0x024F),
++	"IPAExtensions":                      setOf(0x0250, 0x02AF),
++	"SpacingModifierLetters":             setOf(0x02B0, 0x02FF),
++	"CombiningDiacriticalMarks":          setOf(0x0300, 0x036F),
++	"Greek":                              setOf(0x0370, 0x03FF),
++	"Cyrillic":                           setOf(0x0400, 0x04FF),
++	"Armenian":                           setOf(0x0530, 0x058F),
++	"Hebrew":                             setOf(0x0590, 0x05FF),
++	"Arabic":                             setOf(0x0600, 0x06FF),
++	"Syriac":                             setOf(0x0700, 0x074F),
++	"Thaana":                             setOf(0x0780, 0x07BF),
++	"Devanagari":                         setOf(0x0900, 0x097F),
++	"Bengali":                            setOf(0x0980, 0x09FF),
++	"Gurmukhi":                           setOf(0x0A00, 0x0A7F),
++	"Gujarati":                           setOf(0x0A80, 0x0AFF),
++	"Oriya":                              setOf(0x0B00, 0x0B7F),
++	"Tamil":                              setOf(0x0B80, 0x0BFF),
++	"Telugu":                             setOf(0x0C00, 0x0C7F),
++	"Kannada":                            setOf(0x0C80, 0x0CFF),
++	"Malayalam":                          setOf(0x0D00, 0x0D7F),
++	"Sinhala":                            setOf(0x0D80, 0x0DFF),
++	"Thai":                               setOf(0x0E00, 0x0E7F),
++	"Lao":                                setOf(0x0E80, 0x0EFF),
++	"Tibetan":                            setOf(0x0F00, 0x0FFF),
++	"Myanmar":                            setOf(0x1000, 0x109F),
++	"Georgian":                           setOf(0x10A0, 0x10FF),
++	"HangulJamo":                         setOf(0x1100, 0x11FF),
++	"Ethiopic":                           setOf(0x1200, 0x137F),
++	"Cherokee":                           setOf(0x13A0, 0x13FF),
++	"UnifiedCanadianAboriginalSyllabics": setOf(0x1400, 0x167F),
++	"Ogham":                              setOf(0x1680, 0x169F),
++	"Runic":                              setOf(0x16A0, 0x16FF),
++	"Khmer":                              setOf(0x1780, 0x17FF),
++	"Mongolian":                          setOf(0x1800, 0x18AF),
++	"LatinExtendedAdditional":            setOf(0x1E00, 0x1EFF),
++	"GreekExtended":                      setOf(0x1F00, 0x1FFF),
++	"GeneralPunctuation":                 setOf(0x2000, 0x206F),
++	"SuperscriptsandSubscripts":          setOf(0x2070, 0x209F),
++	"CurrencySymbols":                    setOf(0x20A0, 0x20CF),
++	"CombiningMarksforSymbols":           setOf(0x20D0, 0x20FF),
++	"LetterlikeSymbols":                  setOf(0x2100, 0x214F),
++	"NumberForms":                        setOf(0x2150, 0x218F),
++	"Arrows":                             setOf(0x2190, 0x21FF),
++	"MathematicalOperators":              setOf(0x2200, 0x22FF),
++	"MiscellaneousTechnical":             setOf(0x2300, 0x23FF),
++	"ControlPictures":                    setOf(0x2400, 0x243F),
++	"OpticalCharacterRecognition":        setOf(0x2440, 0x245F),
++	"EnclosedAlphanumerics":              setOf(0x2460, 0x24FF),
++	"BoxDrawing":                         setOf(0x2500, 0x257F),
++	"BlockElements":                      setOf(0x2580, 0x259F),
++	"GeometricShapes":                    setOf(0x25A0, 0x25FF),
++	"MiscellaneousSymbols":               setOf(0x2600, 0x26FF),
++	"Dingbats":                           setOf(0x2700, 0x27BF),
++	"BraillePatterns":                    setOf(0x2800, 0x28FF),
++	"CJKRadicalsSupplement":              setOf(0x2E80, 0x2EFF),
++	"KangxiRadicals":                     setOf(0x2F00, 0x2FDF),
++	"IdeographicDescriptionCharacters":   setOf(0x2FF0, 0x2FFF),
++	"CJKSymbolsandPunctuation":           setOf(0x3000, 0x303F),
++	"Hiragana":                           setOf(0x3040, 0x309F),
++	"Katakana":                           setOf(0x30A0, 0x30FF),
++	"Bopomofo":                           setOf(0x3100, 0x312F),
++	"HangulCompatibilityJamo":            setOf(0x3130, 0x318F),
++	"Kanbun":                             setOf(0x3190, 0x319F),
++	"BopomofoExtended":                   setOf(0x31A0, 0x31BF),
++	"EnclosedCJKLettersandMonths":        setOf(0x3200, 0x32FF),
++	"CJKCompatibility":                   setOf(0x3300, 0x33FF),
++	"CJKUnifiedIdeographsExtensionA":     setOf(0x3400, 0x4DB5),
++	"CJKUnifiedIdeographs":               setOf(0x4E00, 0x9FFF),
++	"YiSyllables":                        setOf(0xA000, 0xA48F),
++	"YiRadicals":                         setOf(0xA490, 0xA4CF),
++	"HangulSyllables":                    setOf(0xAC00, 0xD7A3),
++	"PrivateUse":                         setOf(0xE000, 0xF8FF),
++	"CJKCompatibilityIdeographs":         setOf(0xF900, 0xFAFF),
++	"AlphabeticPresentationForms":        setOf(0xFB00, 0xFB4F),
++	"ArabicPresentationForms-A":          setOf(0xFB50, 0xFDFF),
++	"CombiningHalfMarks":                 setOf(0xFE20, 0xFE2F),
++	"CJKCompatibilityForms":              setOf(0xFE30, 0xFE4F),
++	"SmallFormVariants":                  setOf(0xFE50, 0xFE6F),
++	"ArabicPresentationForms-B":          setOf(0xFE70, 0xFEFE),
++	"Specials":                           setOf(0xFEFF, 0xFEFF, 0xFFF0, 0xFFFD),
++	"HalfwidthandFullwidthForms":         setOf(0xFF00, 0xFFEF),
++}
++
++// XML 1.0 NameStartChar and NameChar, used for \i and \c.
++var (
++	xmlNameStart = setOf(':', ':', 'A', 'Z', '_', '_', 'a', 'z', 0xC0, 0xD6, 0xD8, 0xF6,
++		0xF8, 0x2FF, 0x370, 0x37D, 0x37F, 0x1FFF, 0x200C, 0x200D, 0x2070, 0x218F,
++		0x2C00, 0x2FEF, 0x3001, 0xD7FF, 0xF900, 0xFDCF, 0xFDF0, 0xFFFD, 0x10000, 0xEFFFF)
++	xmlNameChar = xmlNameStart.union(setOf('-', '.', '0', '9', 0xB7, 0xB7,
++		0x300, 0x36F, 0x203F, 0x2040))
++	xsdSpace = setOf(' ', ' ', '\t', '\t', '\n', '\n', '\r', '\r')
++	xsdDot   = setOf('\n', '\n', '\r', '\r').complement()
++)
++
++type xsdTranslator struct {
++	src   []rune
++	pos   int
++	depth int
++}
++
++func (t *xsdTranslator) errorf(format string, args ...interface{}) error {
++	return fmt.Errorf("offset %d: %s", t.pos, fmt.Sprintf(format, args...))
++}
++
++func (t *xsdTranslator) peek() (rune, bool) {
++	if t.pos < len(t.src) {
++		return t.src[t.pos], true
++	}
++	return 0, false
++}
++
++func (t *xsdTranslator) peekAt(off int) (rune, bool) {
++	if t.pos+off < len(t.src) {
++		return t.src[t.pos+off], true
++	}
++	return 0, false
++}
++
++// regExp ::= branch ( '|' branch )*
++func (t *xsdTranslator) regExp() (string, int, error) {
++	var b strings.Builder
++	weight := 1
++	for {
++		br, w, err := t.branch()
++		if err != nil {
++			return "", 0, err
++		}
++		b.WriteString(br)
++		if w > weight {
++			weight = w
++		}
++		if r, ok := t.peek(); !ok || r != '|' {
++			return b.String(), weight, nil
++		}
++		t.pos++
++		b.WriteByte('|')
++	}
++}
++
++// branch ::= ( atom quantifier? )*
++func (t *xsdTranslator) branch() (string, int, error) {
++	var b strings.Builder
++	weight := 1
++	for {
++		r, ok := t.peek()
++		if !ok || r == '|' {
++			return b.String(), weight, nil
++		}
++		if r == ')' {
++			if t.depth == 0 {
++				return "", 0, t.errorf("unbalanced ')'")
++			}
++			return b.String(), weight, nil
++		}
++		atom, w, err := t.atom()
++		if err != nil {
++			return "", 0, err
++		}
++		lo, hi, quantified, err := t.quantifier()
++		if err != nil {
++			return "", 0, err
++		}
++		if quantified {
++			if r, ok := t.peek(); ok && (r == '?' || r == '*' || r == '+' || r == '{') {
++				return "", 0, t.errorf("quantifier %q follows a quantifier", r)
++			}
++			if atom, w, err = repeat(atom, w, lo, hi); err != nil {
++				return "", 0, t.errorf("%v", err)
++			}
++		}
++		b.WriteString(atom)
++		if w > weight {
++			weight = w
++		}
++	}
++}
++
++// atom returns the translated atom and its weight (see repeat).
++func (t *xsdTranslator) atom() (string, int, error) {
++	r, _ := t.peek()
++	switch r {
++	case '(':
++		t.pos++
++		t.depth++
++		inner, w, err := t.regExp()
++		if err != nil {
++			return "", 0, err
++		}
++		if r, ok := t.peek(); !ok || r != ')' {
++			return "", 0, t.errorf("missing ')'")
++		}
++		t.pos++
++		t.depth--
++		return "(?:" + inner + ")", w, nil
++	case '[':
++		t.pos++
++		set, err := t.charClassExpr()
++		if err != nil {
++			return "", 0, err
++		}
++		return set.regex(), 1, nil
++	case '.':
++		t.pos++
++		return xsdDot.regex(), 1, nil
++	case '\\':
++		lit, set, err := t.escape()
++		if err != nil {
++			return "", 0, err
++		}
++		if set != nil {
++			return set.regex(), 1, nil
++		}
++		return regexp.QuoteMeta(string(lit)), 1, nil
++	case '?', '*', '+', '{':
++		return "", 0, t.errorf("quantifier %q without an atom", r)
++	case ']', '}':
++		return "", 0, t.errorf("unescaped %q", r)
++	}
++	t.pos++
++	return regexp.QuoteMeta(string(r)), 1, nil
++}
++
++// quantifier ::= [?*+] | '{' n ( ',' m? )? '}'. It returns the bounds, with
++// hi -1 for no upper bound; quantified is false if there is no quantifier.
++func (t *xsdTranslator) quantifier() (lo, hi int, quantified bool, err error) {
++	r, ok := t.peek()
++	if !ok {
++		return 0, 0, false, nil
++	}
++	switch r {
++	case '?':
++		t.pos++
++		return 0, 1, true, nil
++	case '*':
++		t.pos++
++		return 0, -1, true, nil
++	case '+':
++		t.pos++
++		return 1, -1, true, nil
++	case '{':
++	default:
++		return 0, 0, false, nil
++	}
++	end := t.pos + 1
++	for end < len(t.src) && t.src[end] != '}' {
++		end++
++	}
++	if end == len(t.src) {
++		return 0, 0, false, t.errorf("unterminated quantifier")
++	}
++	body := string(t.src[t.pos+1 : end])
++	m := quantityRe.FindStringSubmatch(body)
++	if m == nil {
++		return 0, 0, false, t.errorf("invalid quantifier {%s}", body)
++	}
++	if lo, err = strconv.Atoi(m[1]); err != nil {
++		return 0, 0, false, t.errorf("repeat count %s is too large", m[1])
++	}
++	hi = lo
++	if m[2] != "" {
++		hi = -1
++		if m[3] != "" {
++			if hi, err = strconv.Atoi(m[3]); err != nil {
++				return 0, 0, false, t.errorf("repeat count %s is too large", m[3])
++			}
++			if hi < lo {
++				return 0, 0, false, t.errorf("repeat range {%s} is out of order", body)
++			}
++		}
++	}
++	t.pos = end + 1
++	return lo, hi, true, nil
++}
++
++// RE2 accepts a repeat count of at most maxRepeat, and also limits the
++// product of the counts of nested repeats to maxRepeat. The weight of an
++// expression is the largest such product in it. maxExpansion bounds the
++// length of a translated repeat.
++const (
++	maxRepeat    = 1000
++	maxExpansion = 1 << 20
++)
++
++// repeat translates atom{lo,hi} (hi -1 for no upper bound). Counts are
++// written in canonical form, since RE2 reads a count with a leading zero as
++// literal text. A repeat RE2 would reject is split into a sequence of
++// smaller ones: x{2500} is x{1000}x{1000}x{500}, x{0,2500} is
++// x{0,1000}x{0,1000}x{0,500}.
++func repeat(atom string, w, lo, hi int) (string, int, error) {
++	switch {
++	case lo == 0 && hi == 1:
++		return atom + "?", w, nil
++	case lo == 0 && hi < 0:
++		return atom + "*", w, nil
++	case lo == 1 && hi < 0:
++		return atom + "+", w, nil
++	}
++	c := maxRepeat / w // largest count RE2 accepts on this atom
++	if lo <= c && hi <= c {
++		switch {
++		case hi == 0:
++			return atom + "{0}", 1, nil
++		case hi == lo:
++			return atom + "{" + strconv.Itoa(lo) + "}", lo * w, nil
++		case hi < 0:
++			return atom + "{" + strconv.Itoa(lo) + ",}", lo * w, nil
++		}
++		return atom + "{" + strconv.Itoa(lo) + "," + strconv.Itoa(hi) + "}", hi * w, nil
++	}
++
++	g := "(?:" + atom + ")"
++	// Full chunks for lo and hi-lo, plus up to two more. Each term is
++	// checked against the budget before it is added, so it cannot overflow.
++	budget := maxExpansion/len(g) - 2
++	n := lo / c
++	if n > budget || (hi > 0 && (hi-lo)/c > budget-n) {
++		return "", 0, fmt.Errorf("repeat count is too large")
++	}
++	chunk := func(n int) string {
++		if n > c {
++			n = c
++		}
++		return strconv.Itoa(n)
++	}
++	var b strings.Builder
++	for n := lo; n > 0; n -= c {
++		b.WriteString(g + "{" + chunk(n) + "}")
++	}
++	if hi < 0 {
++		b.WriteString(g + "*")
++	}
++	for n := hi - lo; n > 0; n -= c {
++		b.WriteString(g + "{0," + chunk(n) + "}")
++	}
++	return b.String(), c * w, nil
++}
++
++// escape parses a backslash escape. It returns either a single character or,
++// for multi-character and property escapes, a set.
++func (t *xsdTranslator) escape() (rune, runeSet, error) {
++	t.pos++ // '\'
++	r, ok := t.peek()
++	if !ok {
++		return 0, nil, t.errorf("trailing '\\'")
++	}
++	t.pos++
++	switch r {
++	case 'n':
++		return '\n', nil, nil
++	case 'r':
++		return '\r', nil, nil
++	case 't':
++		return '\t', nil, nil
++	case '\\', '|', '.', '?', '*', '+', '(', ')', '{', '}', '-', '[', ']', '^':
++		return r, nil, nil
++	case 's':
++		return 0, xsdSpace, nil
++	case 'S':
++		return 0, xsdSpace.complement(), nil
++	case 'i':
++		return 0, xmlNameStart, nil
++	case 'I':
++		return 0, xmlNameStart.complement(), nil
++	case 'c':
++		return 0, xmlNameChar, nil
++	case 'C':
++		return 0, xmlNameChar.complement(), nil
++	case 'd', 'D':
++		nd, _ := category("Nd")
++		if r == 'D' {
++			nd = nd.complement()
++		}
++		return 0, nd, nil
++	case 'w', 'W':
++		// [#x0000-#x10FFFF]-[\p{P}\p{Z}\p{C}]
++		var pzc runeSet
++		for _, c := range []string{"P", "Z", "C"} {
++			s, _ := category(c)
++			pzc = pzc.union(s)
++		}
++		if r == 'W' {
++			return 0, pzc, nil
++		}
++		return 0, pzc.complement(), nil
++	case 'p', 'P':
++		if c, ok := t.peek(); !ok || c != '{' {
++			return 0, nil, t.errorf("missing '{' after \\%c", r)
++		}
++		end := t.pos + 1
++		for end < len(t.src) && t.src[end] != '}' {
++			end++
++		}
++		if end == len(t.src) {
++			return 0, nil, t.errorf("unterminated \\%c{", r)
++		}
++		name := string(t.src[t.pos+1 : end])
++		t.pos = end + 1
++		var set runeSet
++		if strings.HasPrefix(name, "Is") {
++			s, ok := xsdBlocks[name[2:]]
++			if !ok {
++				return 0, nil, t.errorf("unknown block %q", name)
++			}
++			set = s
++		} else {
++			s, ok := category(name)
++			if !ok {
++				return 0, nil, t.errorf("unknown category %q", name)
++			}
++			set = s
++		}
++		if r == 'P' {
++			set = set.complement()
++		}
++		return 0, set, nil
++	}
++	return 0, nil, t.errorf("invalid escape \\%c", r)
++}
++
++// charClassExpr parses a character group after its '[' through the closing ']'.
++//
++//	charGroup ::= ( posCharGroup | '^' posCharGroup ) ( '-' charClassExpr )?
++func (t *xsdTranslator) charClassExpr() (runeSet, error) {
++	neg := false
++	if r, ok := t.peek(); ok && r == '^' {
++		neg = true
++		t.pos++
++	}
++	var set runeSet
++	first := true
++	for {
++		r, ok := t.peek()
++		if !ok {
++			return nil, t.errorf("unterminated character class")
++		}
++		switch {
++		case r == ']':
++			if first {
++				return nil, t.errorf("empty character class")
++			}
++			t.pos++
++			if neg {
++				return set.complement(), nil
++			}
++			return set, nil
++		case r == '-':
++			if next, _ := t.peekAt(1); next == '[' {
++				if first {
++					return nil, t.errorf("character class subtraction without a base group")
++				}
++				t.pos += 2
++				sub, err := t.charClassExpr()
++				if err != nil {
++					return nil, err
++				}
++				if r, ok := t.peek(); !ok || r != ']' {
++					return nil, t.errorf("class subtraction must end the character group")
++				}
++				t.pos++
++				if neg {
++					set = set.complement()
++				}
++				return set.subtract(sub), nil
++			}
++			if next, _ := t.peekAt(1); first || next == ']' {
++				t.pos++
++				set = set.union(setOf('-', '-'))
++				first = false
++				continue
++			}
++			return nil, t.errorf("'-' must be escaped inside a character class except at its start or end")
++		case r == '[':
++			return nil, t.errorf("unescaped '[' inside a character class")
++		}
++		lo, cls, err := t.classAtom()
++		if err != nil {
++			return nil, err
++		}
++		first = false
++		if cls != nil {
++			set = set.union(cls)
++			continue
++		}
++		dash, _ := t.peek()
++		next, _ := t.peekAt(1)
++		if dash == '-' && next != ']' && next != '[' && t.pos+1 < len(t.src) {
++			t.pos++
++			hi, cls, err := t.classAtom()
++			if err != nil {
++				return nil, err
++			}
++			if cls != nil {
++				return nil, t.errorf("character range must end with a single character")
++			}
++			if hi < lo {
++				return nil, t.errorf("character range %q-%q is out of order", lo, hi)
++			}
++			set = set.union(setOf(lo, hi))
++			continue
++		}
++		set = set.union(setOf(lo, lo))
++	}
++}
++
++func (t *xsdTranslator) classAtom() (rune, runeSet, error) {
++	r, _ := t.peek()
++	if r == '\\' {
++		return t.escape()
++	}
++	if r == '[' || r == ']' {
++		return 0, nil, t.errorf("unescaped %q inside a character class", r)
++	}
++	t.pos++
++	return r, nil, nil
++}
++
++// translateXSDRegex converts an XML Schema regular expression into an RE2
++// expression that must match the whole string.
++func translateXSDRegex(pattern string) (string, error) {
++	t := &xsdTranslator{src: []rune(pattern)}
++	body, _, err := t.regExp()
++	if err == nil && t.pos < len(t.src) {
++		err = t.errorf("unexpected %q", t.src[t.pos])
++	}
++	if err != nil {
++		return "", err
++	}
++	return `\A(?:` + body + `)\z`, nil
++}
+diff --git a/BUILD.bazel b/BUILD.bazel
+--- a/BUILD.bazel
++++ b/BUILD.bazel
+@@ -12,6 +12,7 @@
+         "parse.go",
+         "query.go",
+         "xpath.go",
++        "yangregex.go",
+     ],
+     importpath = "github.com/antchfx/xpath",
+     visibility = ["//visibility:public"],
