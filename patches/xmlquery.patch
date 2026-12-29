@@ -55,7 +55,7 @@ index c148e5f..4ac76af 100644
 +	case float64:
 +		return (val != 0)
 +	case *xpath.NodeIterator:
-+		return (val != nil)
++		return val != nil && val.MoveNext()
 +	}
 +
 +	//return v.(bool)
