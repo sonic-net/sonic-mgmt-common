@@ -675,24 +675,24 @@ func (c *CVL) moveToYangList(tableName string, redisKey string) *xmlquery.Node {
 		}
 
 		c.yv.current = nodeList
-		//if no key specified or no other instance exists,
-		//just return the first list instance
-		if redisKey == "" || nodeList.NextSibling == nil {
+		//No key: any one instance is fine.
+		if redisKey == "" {
 			return c.yv.current
 		}
 
+		//Key provided: require a match (do not accept the sole instance).
+		//Skip siblings from other YANG lists that share this Redis table.
 		for ; nodeList != nil; nodeList = nodeList.NextSibling {
-			if len(nodeList.Attr) > 0 {
-				if cmn.KeyMatch(nodeList.Attr[0].Value, redisKey) {
-					c.yv.current = nodeList
-					return nodeList
-				}
-
+			if nodeList.Data != listName {
+				continue
+			}
+			if len(nodeList.Attr) > 0 &&
+				cmn.KeyMatch(nodeList.Attr[0].Value, redisKey) {
+				c.yv.current = nodeList
+				return nodeList
 			}
 		}
-		if nodeList == nil {
-			break
-		}
+		break
 	}
 
 	CVL_LOG(WARNING, "No list entry matched, unable to find YANG data for table %s, key %s",
@@ -1216,7 +1216,6 @@ func (c *CVL) validateLeafRef(node *xmlquery.Node,
 		CVL_LOG(INFO_API, "validateLeafRef(): table name = %s, "+
 			"return value = %v", tableName, *ret)
 	}()
-	var errMsg string = ""
 
 	tblName := getYangListToRedisTbl(tableName)
 	if op == cmn.OP_DELETE {
@@ -1261,6 +1260,7 @@ func (c *CVL) validateLeafRef(node *xmlquery.Node,
 			leafRefSuccess := false
 			nonLeafRefPresent := false //If leaf has non-leafref data type due to union
 			nodeValMatchedWithLeafref := false
+			errMsg := ""
 
 			ctxtVal := ""
 			//Get the leaf value
