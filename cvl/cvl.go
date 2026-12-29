@@ -529,17 +529,25 @@ func storeModelInfo(modelFile string, module *yparser.YParserModule) {
 	}
 }
 
-// Get YANG list to Redis table name
+// getYangListToRedisTbl maps a schema name to its Redis table.
+// Prefer tableInfo as-is; strip a trailing "_LIST" only when the name is not
+// already a tableInfo key (PORT_LIST→PORT, but PREFIX_LIST stays PREFIX_LIST).
 func getYangListToRedisTbl(yangListName string) string {
+	if tInfo, exists := modelInfo.tableInfo[yangListName]; exists {
+		//Already a container/table key (or equivalent tableInfo entry).
+		if tInfo.redisTableName != "" {
+			return tInfo.redisTableName
+		}
+		return yangListName
+	}
+	//Treat as a YANG list node name under its container: FOO_LIST → FOO.
 	if strings.HasSuffix(yangListName, "_LIST") {
-		yangListName = yangListName[0 : len(yangListName)-len("_LIST")]
+		container := yangListName[:len(yangListName)-len("_LIST")]
+		if tInfo, exists := modelInfo.tableInfo[container]; exists && tInfo.redisTableName != "" {
+			return tInfo.redisTableName
+		}
+		return container
 	}
-	tInfo, exists := modelInfo.tableInfo[yangListName]
-
-	if exists && (tInfo.redisTableName != "") {
-		return tInfo.redisTableName
-	}
-
 	return yangListName
 }
 

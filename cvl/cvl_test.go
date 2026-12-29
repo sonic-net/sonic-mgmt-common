@@ -4017,3 +4017,31 @@ func TestValidationTimeStats(t *testing.T) {
 		t.Errorf("TestValidationTimeStats : clearing stats failed")
 	}
 }
+
+func TestGetYangListToRedisTbl(t *testing.T) {
+	//Inject tableInfo entries so this test does not depend on schema load
+	//order. Restore originals afterward — never leave PORT deleted.
+	restore := cvl.SetupTestTableInfo(map[string]string{
+		"PORT":        "PORT",
+		"PREFIX_LIST": "PREFIX_LIST",
+	})
+	defer restore()
+
+	cases := []struct {
+		in, want string
+	}{
+		//tableInfo / container keys: no strip
+		{"PORT", "PORT"},
+		{"PREFIX_LIST", "PREFIX_LIST"},
+		//YANG list node names: strip once to parent container/table
+		{"PORT_LIST", "PORT"},
+		{"PREFIX_LIST_LIST", "PREFIX_LIST"},
+		//unknown list name: strip to implied container
+		{"UNKNOWN_LIST", "UNKNOWN"},
+	}
+	for _, tc := range cases {
+		if got := cvl.GetYangListToRedisTbl(tc.in); got != tc.want {
+			t.Errorf("GetYangListToRedisTbl(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
