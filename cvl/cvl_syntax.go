@@ -105,19 +105,17 @@ func (c *CVL) addListNode(tableName string, parent *yparser.YParserNode, name st
 }
 
 func (c *CVL) appendLeafValue(name string, value string, multileaf *[]*yparser.YParserLeafValue) {
-
-	/* If there is no value then assign default space string. */
-	if len(value) == 0 {
-		value = " "
-	}
-
-	//Batch leaf creation
 	*multileaf = append(*multileaf, &yparser.YParserLeafValue{Name: name, Value: value})
 }
 
 func (c *CVL) generateTableFieldsData(config bool, tableName string, jsonNode *jsonquery.Node,
 	parent *yparser.YParserNode, multileaf *[]*yparser.YParserLeafValue) CVLErrorInfo {
 	var cvlErrObj CVLErrorInfo
+
+	//Dependent data: omit empty non-mandatory fields so they do not block other edits.
+	skipEmpty := func(field, value string) bool {
+		return !config && value == "" && !modelInfo.tableInfo[tableName].mandatoryNodes[field]
+	}
 
 	//Traverse fields
 	for jsonFieldNode := jsonNode.FirstChild; jsonFieldNode != nil; jsonFieldNode = jsonFieldNode.NextSibling {
@@ -127,6 +125,9 @@ func (c *CVL) generateTableFieldsData(config bool, tableName string, jsonNode *j
 			jsonFieldNode.FirstChild.Type == jsonquery.TextNode {
 
 			if len(modelInfo.tableInfo[tableName].mapLeaf) == 2 { //mapping should have two leaf always, first is key
+				if skipEmpty(modelInfo.tableInfo[tableName].mapLeaf[1], jsonFieldNode.FirstChild.Data) {
+					continue
+				}
 				batchInnerListLeafKeys := make([]*yparser.YParserLeafValue, 0)
 				batchInnerListLeafNonKeys := make([]*yparser.YParserLeafValue, 0)
 
@@ -153,6 +154,8 @@ func (c *CVL) generateTableFieldsData(config bool, tableName string, jsonNode *j
 
 					c.appendLeafValue(jsonFieldNode.Data,
 						hashRefMatch[2], multileaf) //take hashref key value
+				} else if skipEmpty(jsonFieldNode.Data, jsonFieldNode.FirstChild.Data) {
+					continue
 				} else {
 					c.appendLeafValue(jsonFieldNode.Data,
 						jsonFieldNode.FirstChild.Data, multileaf)
@@ -164,6 +167,16 @@ func (c *CVL) generateTableFieldsData(config bool, tableName string, jsonNode *j
 			jsonFieldNode.FirstChild.Type == jsonquery.ElementNode {
 			//Array data e.g. VLAN members
 			for arrayNode := jsonFieldNode.FirstChild; arrayNode != nil; arrayNode = arrayNode.NextSibling {
+				if arrayNode.FirstChild == nil {
+					cvlErrObj.ErrCode = CVL_SYNTAX_ERROR
+					cvlErrObj.TableName = tableName
+					cvlErrObj.Field = jsonFieldNode.Data
+					cvlErrObj.Msg = "Invalid leaf-list array item"
+					return cvlErrObj
+				}
+				if skipEmpty(jsonFieldNode.Data, arrayNode.FirstChild.Data) {
+					continue
+				}
 				c.appendLeafValue(jsonFieldNode.Data,
 					arrayNode.FirstChild.Data, multileaf)
 			}

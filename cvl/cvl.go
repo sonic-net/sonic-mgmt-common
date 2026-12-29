@@ -849,14 +849,15 @@ func (c *CVL) checkFieldMap(fieldMap *map[string]string) map[string]interface{} 
 		} else if field[len(field)-1:] == "@" {
 			//last char @ means it is a leaf-list/array of fields
 			field = field[:len(field)-1] //strip @
-			//split the values seprated using ','
-			strArr := strings.Split(value, ",")
-			//fieldMapNew[field] = strings.Split(value, ",")
-			arrMap := make([]interface{}, 0) //len(strArr))
-			for _, strArrItem := range strArr {
-				arrMap = append(arrMap, strArrItem)
+			arrMap := make([]interface{}, 0)
+			//"" is an empty leaf-list, not one empty item
+			if value != "" {
+				//split the values seprated using ','
+				for _, strArrItem := range strings.Split(value, ",") {
+					arrMap = append(arrMap, strArrItem)
+				}
 			}
-			fieldMapNew[field] = arrMap //make([]interface{}, len(strArr))
+			fieldMapNew[field] = arrMap
 		} else {
 			fieldMapNew[field] = value
 		}
