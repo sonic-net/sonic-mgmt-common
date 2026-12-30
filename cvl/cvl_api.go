@@ -333,7 +333,6 @@ func (c *CVL) ValidateEditConfig(cfgData []cmn.CVLEditConfigData) (cvlErr CVLErr
 	}()
 
 	var cvlErrObj CVLErrorInfo
-	checkSyntax := true
 
 	caller := ""
 	if IsTraceSet() {
@@ -468,7 +467,6 @@ func (c *CVL) ValidateEditConfig(cfgData []cmn.CVLEditConfigData) (cvlErr CVLErr
 					cvlErrObj.ConstraintErrMsg = cvlErrObj.Msg
 					return cvlErrObj, CVL_SEMANTIC_ERROR
 				}
-				checkSyntax = false
 			}
 
 			c.addTableEntryToCache(tbl, key)
@@ -492,19 +490,29 @@ func (c *CVL) ValidateEditConfig(cfgData []cmn.CVLEditConfigData) (cvlErr CVLErr
 	}
 
 	//Step 2 : Perform syntax validation only
-	yang, errN := c.translateToYang(&requestedData, checkSyntax)
+	//Build the syntax DOM without full-row delete entries: their key-only
+	//instances would trip mandatory-field checks in libyang. Sibling
+	//CREATE/UPDATE entries in the same batch keep full syntax validation.
+	yang, errN := c.buildSyntaxDOM(filterFullRowDeletes(&requestedData))
 	defer c.yp.FreeNode(yang)
+	if errN.ErrCode != CVL_SUCCESS {
+		return errN, errN.ErrCode
+	}
 
-	if errN.ErrCode == CVL_SUCCESS {
-		//Get dependent data from Redis
-		depData := c.fetchDataToTmpCache() //fetch data to temp cache for temporary validation
-		if checkSyntax {
-			if cvlErrObj, cvlRetCode := c.validateSyntax(yang, depData); cvlRetCode != CVL_SUCCESS {
-				return cvlErrObj, cvlRetCode
-			}
+	//Build the validator (xmlquery) tree for all entries; delete semantics
+	//need the key-only nodes of full-row deletes.
+	if _, errN := c.translateToYang(&requestedData, false); errN.ErrCode != CVL_SUCCESS {
+		return errN, errN.ErrCode
+	}
+
+	//Get dependent data from Redis
+	depData := c.fetchDataToTmpCache() //fetch data to temp cache for temporary validation
+	if yang != nil {
+		if cvlErrObj, cvlRetCode := c.validateSyntax(yang, depData); cvlRetCode != CVL_SUCCESS {
+			return cvlErrObj, cvlRetCode
 		}
 	} else {
-		return errN, errN.ErrCode
+		c.yp.FreeNode(depData)
 	}
 
 	//Step 3 : Check keys and perform semantics validation

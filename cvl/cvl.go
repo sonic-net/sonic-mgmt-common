@@ -935,6 +935,50 @@ func (c *CVL) generateYangValidatorData(jsonNode *jsonquery.Node) CVLErrorInfo {
 	return cvlErrObj
 }
 
+// filterFullRowDeletes returns a copy of the request data without the
+// key-only entries produced by full-row OP_DELETE (addCfgDataItem stores
+// them with a nil field map). CREATE/UPDATE entries always carry a non-nil
+// field map, even when empty.
+func filterFullRowDeletes(jsonMap *map[string]interface{}) *map[string]interface{} {
+	out := make(map[string]interface{}, len(*jsonMap))
+	for tbl, entries := range *jsonMap {
+		fieldsMap, ok := entries.(map[string]interface{})
+		if !ok {
+			out[tbl] = entries
+			continue
+		}
+		filtered := make(map[string]interface{}, len(fieldsMap))
+		for key, fields := range fieldsMap {
+			if fields == nil {
+				continue //full-row delete
+			}
+			filtered[key] = fields
+		}
+		if len(filtered) > 0 {
+			out[tbl] = filtered
+		}
+	}
+	return &out
+}
+
+// buildSyntaxDOM builds only the libyang syntax DOM for the given data,
+// leaving the validator (xmlquery) tree untouched.
+func (c *CVL) buildSyntaxDOM(jsonMap *map[string]interface{}) (*yparser.YParserNode, CVLErrorInfo) {
+	var cvlErrObj CVLErrorInfo
+	data, _ := jsonquery.ParseJsonMap(jsonMap)
+	var root *yparser.YParserNode = nil
+
+	for jsonNode := data.FirstChild; jsonNode != nil; jsonNode = jsonNode.NextSibling {
+		cvlErrObj = c.generateYangParserData(jsonNode, &root)
+		if cvlErrObj.ErrCode != CVL_SUCCESS {
+			c.yp.FreeNode(root)
+			return nil, cvlErrObj
+		}
+	}
+
+	return root, cvlErrObj
+}
+
 func (c *CVL) translateToYang(jsonMap *map[string]interface{}, buildSyntaxDOM bool) (*yparser.YParserNode, CVLErrorInfo) {
 
 	var cvlErrObj CVLErrorInfo

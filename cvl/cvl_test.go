@@ -4017,3 +4017,22 @@ func TestValidationTimeStats(t *testing.T) {
 		t.Errorf("TestValidationTimeStats : clearing stats failed")
 	}
 }
+
+// TestFilterFullRowDeletes preserves non-map top-level values and drops
+// key-only full-row delete entries (nil field maps).
+func TestFilterFullRowDeletes(t *testing.T) {
+	in := map[string]interface{}{
+		"mapTable": map[string]interface{}{
+			"key1": map[string]interface{}{"f": "v"},
+			"key2": nil,
+		},
+		"scalarTable": "scalar",
+	}
+	out := cvl.FilterFullRowDeletes(&in)
+	if m, ok := (*out)["mapTable"].(map[string]interface{}); !ok || len(m) != 1 {
+		t.Errorf("mapTable filtering failed: got %v", (*out)["mapTable"])
+	}
+	if (*out)["scalarTable"] != "scalar" {
+		t.Errorf("scalarTable should be preserved unchanged: got %v", (*out)["scalarTable"])
+	}
+}
