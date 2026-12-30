@@ -969,7 +969,7 @@ func (c *CVL) GetDepTables(yangModule string, tableName string) ([]string, CVLRe
 
 // Parses the JSON string buffer and returns
 // array of dependent fields to be deleted
-func (c *CVL) getDepDeleteField(refKey, hField, hValue, jsonBuf string) []CVLDepDataForDelete {
+func (c *CVL) getDepDeleteField(refKey, hField, hValue, jsonBuf string, visited map[string]struct{}) []CVLDepDataForDelete {
 	//Parse the JSON map received from lua script
 	var v interface{}
 	b := []byte(jsonBuf)
@@ -1003,7 +1003,7 @@ func (c *CVL) getDepDeleteField(refKey, hField, hValue, jsonBuf string) []CVLDep
 					// entry is deleted. Find all dependent entries and mark
 					// for deletion
 					if isMandatoryTrueNode(yangList, field) {
-						retDepEntries := c.GetDepDataForDelete(tblKey)
+						retDepEntries := c.getDepDataForDelete(tblKey, visited)
 						depEntries = append(depEntries, retDepEntries...)
 					} else {
 						//leaf - specific field to be deleted
@@ -1024,6 +1024,17 @@ func (c *CVL) getDepDeleteField(refKey, hField, hValue, jsonBuf string) []CVLDep
 // GetDepDataForDelete Get the dependent (Redis keys) to be deleted or modified
 // for a given entry getting deleted
 func (c *CVL) GetDepDataForDelete(redisKey string) []CVLDepDataForDelete {
+	return c.getDepDataForDelete(redisKey, make(map[string]struct{}))
+}
+
+func (c *CVL) getDepDataForDelete(redisKey string, visited map[string]struct{}) []CVLDepDataForDelete {
+	if redisKey == "" {
+		return []CVLDepDataForDelete{}
+	}
+	if _, seen := visited[redisKey]; seen {
+		return []CVLDepDataForDelete{}
+	}
+	visited[redisKey] = struct{}{}
 
 	type filterScript struct {
 		script string
@@ -1159,7 +1170,7 @@ func (c *CVL) GetDepDataForDelete(redisKey string) []CVLDepDataForDelete {
 
 			if refEntriesJson != "" {
 				//Add all keys whose fields to be deleted
-				depEntries = append(depEntries, c.getDepDeleteField(redisKey, mFilterScript.field, mFilterScript.value, refEntriesJson)...)
+				depEntries = append(depEntries, c.getDepDeleteField(redisKey, mFilterScript.field, mFilterScript.value, refEntriesJson, visited)...)
 			}
 		}
 	}
@@ -1193,7 +1204,7 @@ func (c *CVL) GetDepDataForDelete(redisKey string) []CVLDepDataForDelete {
 
 	//For each key, find dependent data for delete recursively
 	for i := 0; i < len(keysArr); i++ {
-		retDepEntries := c.GetDepDataForDelete(keysArr[i])
+		retDepEntries := c.getDepDataForDelete(keysArr[i], visited)
 		depEntries = append(depEntries, retDepEntries...)
 	}
 
