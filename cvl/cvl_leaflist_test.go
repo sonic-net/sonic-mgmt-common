@@ -239,9 +239,8 @@ func TestValidateEditConfig_Leaflist_MinMax(t *testing.T) {
 			Key:   oldKey,
 			Data:  map[string]string{"with-min1-max2@": ""},
 		}})
-		// NOTE: cvl treats empty string as a single leaf-list instance.
-		// Hence, this test case would succeed (min-elem 1 is honored).
-		verifyErr(tt, res, Success)
+		// Blank leaf-list is an empty list, so min-elements 1 fails.
+		verifyErr(tt, res, llistMinElemErr(oldKey, "with-min1-max2"))
 	})
 
 	t.Run("update_to_empty4", func(tt *testing.T) {
