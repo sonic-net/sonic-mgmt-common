@@ -336,9 +336,9 @@ func Test_node_exercising_tableXfmr_virtual_table_and_validate_handler(t *testin
 
 func Test_node_exercising_non_table_owner_annotation(t *testing.T) {
 	prereq := map[string]interface{}{"DEVICE_ZONE_METADATA": map[string]interface{}{"local-zonehost": map[string]interface{}{"metric": "2", "hold-interval": "97",
-		"hwsku": "testhwsku", "deployment-id": "834"}}}
+		"hwsku": "testhwsku", "deployment-id": "54"}}}
 	cleanuptbl := map[string]interface{}{"DEVICE_ZONE_METADATA": map[string]interface{}{"local-zonehost": ""}}
-	expected_map := map[string]interface{}{"DEVICE_ZONE_METADATA": map[string]interface{}{"local-zonehost": map[string]interface{}{"metric": "32", "hwsku": "testhwsku", "deployment-id": "834"}}}
+	expected_map := map[string]interface{}{"DEVICE_ZONE_METADATA": map[string]interface{}{"local-zonehost": map[string]interface{}{"metric": "32", "hwsku": "testhwsku", "deployment-id": "54"}}}
 	url := "/openconfig-test-xfmr:test-xfmr/test-sets/system-zone-device-data/config"
 	url_body_json := "{\"openconfig-test-xfmr:config\":{\"metric\":32}}"
 	t.Log("++++++++++++++  Test_replace_on_node_exercising_non_table_owner_annotation  +++++++++++++")
@@ -353,7 +353,7 @@ func Test_node_exercising_non_table_owner_annotation(t *testing.T) {
 
 	t.Log("++++++++++++++  Test_delete_on_node_exercising_non_table_owner_annotation  +++++++++++++")
 	url = "/openconfig-test-xfmr:test-xfmr/test-sets/system-zone-device-data"
-	expected_map = map[string]interface{}{"DEVICE_ZONE_METADATA": map[string]interface{}{"local-zonehost": map[string]interface{}{"hwsku": "testhwsku", "deployment-id": "834"}}}
+	expected_map = map[string]interface{}{"DEVICE_ZONE_METADATA": map[string]interface{}{"local-zonehost": map[string]interface{}{"hwsku": "testhwsku", "deployment-id": "54"}}}
 	// Setup
 	loadDB(db.ConfigDB, prereq)
 	t.Run("Delete on node exercising non table owner annotation.", processDeleteRequest(url, false))
