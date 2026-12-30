@@ -443,6 +443,43 @@ func TestTable(t *testing.T) {
 	}
 }
 
+// DeleteKeys must keep the first DeleteEntry error (CVL "in use").
+// Create DKTEST_B in the Tx so GetKeysPattern lists it after DKTEST_A.
+func TestDeleteKeysKeepsFirstError(t *testing.T) {
+	d, e := NewDB(Options{DBNo: ConfigDB, TableNameSeparator: "|", KeySeparator: "|"})
+	if e != nil {
+		t.Fatalf("NewDB() fails e = %v", e)
+	}
+	defer d.DeleteDB()
+	aclTs, ruleTs := &TableSpec{Name: "ACL_TABLE"}, &TableSpec{Name: "ACL_RULE"}
+	inUse, free := Key{Comp: []string{"DKTEST_A"}}, Key{Comp: []string{"DKTEST_B"}}
+	rule := Key{Comp: []string{"DKTEST_A", "RULE_1"}}
+	acl := Value{Field: map[string]string{"type": "L3", "stage": "INGRESS"}}
+
+	//No Tx, so no CVL: the rule makes DKTEST_A "in use".
+	if e = d.SetEntry(aclTs, inUse, acl); e == nil {
+		e = d.SetEntry(ruleTs, rule, Value{Field: map[string]string{
+			"PACKET_ACTION": "DROP", "IP_TYPE": "IPV4"}})
+	}
+	defer func() { d.DeleteEntry(ruleTs, rule); d.DeleteEntry(aclTs, inUse) }()
+	if e != nil {
+		t.Fatalf("SetEntry() fails e = %v", e)
+	}
+
+	if e = d.StartTx(nil, nil); e != nil {
+		t.Fatalf("StartTx() fails e = %v", e)
+	}
+	defer d.AbortTx()
+	//Created in the Tx, so GetKeysPattern() lists it after DKTEST_A.
+	if e = d.CreateEntry(aclTs, free, acl); e != nil {
+		t.Fatalf("CreateEntry() fails e = %v", e)
+	}
+	if e = d.DeleteKeys(aclTs, Key{Comp: []string{"DKTEST_*"}}); e == nil {
+		t.Errorf("DeleteKeys() returned nil, but DeleteEntry(DKTEST_A) fails CVL")
+	}
+	t.Logf("DeleteKeys() e = %v", e)
+}
+
 /* Tests for
 
 6.  Set an entry with Transaction (StartTx(), SetEntry(), CommitTx())

@@ -981,9 +981,7 @@ func (d *DB) DeleteKeys(ts *TableSpec, key Key) error {
 		if err := d.DeleteEntry(ts, redisKeys[i]); err != nil {
 			glog.Warning("DeleteKeys: Deleting: ts: ", ts, " key",
 				redisKeys[i], " : ", err)
-			if e == nil {
-				e = err
-			}
+			e = err
 			break
 		}
 	}
