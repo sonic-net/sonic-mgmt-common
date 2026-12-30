@@ -226,6 +226,16 @@ func (c *CVL) addYangNode(tableName string, parent *xmlquery.Node,
 	return node
 }
 
+// Text of an element node, or "" if there is no text child.
+// addYangNode skips the text child when value == "". List-level must/when
+// nodes have element children, not text.
+func yangNodeValue(n *xmlquery.Node) string {
+	if n == nil || n.FirstChild == nil || n.FirstChild.Type != xmlquery.TextNode {
+		return ""
+	}
+	return n.FirstChild.Data
+}
+
 // Generate YANG list data along with top container,
 // table container.
 // If needed, stores the list pointer against each request table/key
@@ -1086,7 +1096,7 @@ func (c *CVL) validateMustExp(node *xmlquery.Node,
 
 				if !xmlquery.Eval(c.yv.root, ctxNode, mustExp.exprTree) {
 					keys := []string{}
-					if len(ctxNode.Parent.Attr) > 0 {
+					if ctxNode.Parent != nil && len(ctxNode.Parent.Attr) > 0 {
 						keys = strings.Split(ctxNode.Parent.Attr[0].Value,
 							modelInfo.tableInfo[tableName].redisKeyDelim)
 					}
@@ -1096,7 +1106,7 @@ func (c *CVL) validateMustExp(node *xmlquery.Node,
 						ErrCode:          CVL_SEMANTIC_ERROR,
 						CVLErrDetails:    cvlErrorMap[CVL_SEMANTIC_ERROR],
 						Keys:             keys,
-						Value:            ctxNode.FirstChild.Data,
+						Value:            yangNodeValue(ctxNode),
 						Field:            nodeName,
 						Msg:              "Must expression validation failed",
 						ConstraintErrMsg: mustExp.errStr,
@@ -1164,7 +1174,7 @@ func (c *CVL) validateWhenExp(node *xmlquery.Node,
 			//Validate the when expression
 			if (ctxNode != nil) && !(xmlquery.Eval(c.yv.root, ctxNode, whenExp.exprTree)) {
 				keys := []string{}
-				if len(ctxNode.Parent.Attr) > 0 {
+				if ctxNode.Parent != nil && len(ctxNode.Parent.Attr) > 0 {
 					keys = strings.Split(ctxNode.Parent.Attr[0].Value,
 						modelInfo.tableInfo[tableName].redisKeyDelim)
 				}
@@ -1176,7 +1186,7 @@ func (c *CVL) validateWhenExp(node *xmlquery.Node,
 						ErrCode:       CVL_SEMANTIC_ERROR,
 						CVLErrDetails: cvlErrorMap[CVL_SEMANTIC_ERROR],
 						Keys:          keys,
-						Value:         ctxNode.FirstChild.Data,
+						Value:         yangNodeValue(ctxNode),
 						Field:         nodeName,
 						Msg:           "When expression validation failed",
 					}
@@ -1191,7 +1201,7 @@ func (c *CVL) validateWhenExp(node *xmlquery.Node,
 								ErrCode:       CVL_SEMANTIC_ERROR,
 								CVLErrDetails: cvlErrorMap[CVL_SEMANTIC_ERROR],
 								Keys:          keys,
-								Value:         cNode.FirstChild.Data,
+								Value:         yangNodeValue(cNode),
 								Field:         cNode.Data,
 								Msg:           "When expression validation failed",
 							}

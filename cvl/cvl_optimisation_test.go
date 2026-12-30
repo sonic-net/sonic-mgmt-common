@@ -137,6 +137,21 @@ func TestValidateExtraChecks_Update_field_Positive(t *testing.T) {
 
 }
 
+// Empty leaf values omit the text child; custom validation must not panic on FirstChild.
+func TestValidateExtraChecks_Create_empty_field_Positive(t *testing.T) {
+	cfgData := []cmn.CVLEditConfigData{
+		{
+			VType: cmn.VALIDATE_ALL,
+			VOp:   cmn.OP_CREATE,
+			Key:   "PORT|Ethernet305",
+			Data:  map[string]string{"diag_mode": ""},
+		},
+	}
+	if extraChecksHelper(t, nil, cfgData, "ExtraFieldValidationCalled", true) {
+		t.Fatalf("Custom validation not called when creating field with empty value")
+	}
+}
+
 func TestValidateExtraChecks_Create_field_Positive(t *testing.T) {
 
 	cfgData := []cmn.CVLEditConfigData{

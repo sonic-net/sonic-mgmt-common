@@ -1101,7 +1101,7 @@ func (c *CVL) doCustomValidation(node *xmlquery.Node,
 					(nodeLeaf.Attr[0].Name.Local == "leaf-list") {
 					nodeVal = curCustvCfg.Data[nodeName]
 				} else {
-					nodeVal = nodeLeaf.FirstChild.Data
+					nodeVal = yangNodeValue(nodeLeaf)
 				}
 				fieldFound = true
 				break
