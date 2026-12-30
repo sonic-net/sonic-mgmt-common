@@ -124,3 +124,29 @@ func TestValidateEditConfig_When_Exp_In_Leaf_Negative(t *testing.T) {
 		Msg:       whenExpressionErrMessage,
 	})
 }
+
+func TestValidateEditConfig_when_empty_leaf_negative(t *testing.T) {
+	cfgData := []cmn.CVLEditConfigData{
+		{
+			VType: cmn.VALIDATE_ALL,
+			VOp:   cmn.OP_CREATE,
+			Key:   "TELEMETRY|certs",
+			Data:  map[string]string{"crts@": "c1"},
+		},
+		{
+			VType: cmn.VALIDATE_ALL,
+			VOp:   cmn.OP_CREATE,
+			Key:   "TELEMETRY|gnmi",
+			Data:  map[string]string{"ca_crt": ""},
+		},
+	}
+	verifyValidateEditConfig(t, cfgData, CVLErrorInfo{
+		TableName:     "TELEMETRY_gnmi",
+		ErrCode:       CVL_SEMANTIC_ERROR,
+		CVLErrDetails: "Config Validation Semantic Error",
+		Keys:          []string{"gnmi"},
+		Value:         "",
+		Field:         "ca_crt",
+		Msg:           whenExpressionErrMessage,
+	})
+}
