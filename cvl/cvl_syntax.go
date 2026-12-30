@@ -204,6 +204,7 @@ func (c *CVL) generateTableData(config bool, jsonNode *jsonquery.Node) (*yparser
 			cvlErrObj.ErrCode = CVL_SYNTAX_ERROR
 			cvlErrObj.TableName = origTableName
 			cvlErrObj.Msg = "Schema details not found"
+			c.yp.FreeNode(topNode)
 			return nil, cvlErrObj
 		}
 		if !topNodesAdded {
@@ -261,6 +262,7 @@ func (c *CVL) generateTableData(config bool, jsonNode *jsonquery.Node) (*yparser
 
 			//Get all fields under the key field and add them as children of the list
 			if fldDataErrObj := c.generateTableFieldsData(config, tableName, jsonNode, listNode, &c.batchLeaf); fldDataErrObj.ErrCode != CVL_SUCCESS {
+				c.yp.FreeNode(topNode)
 				return nil, fldDataErrObj
 			}
 
@@ -285,6 +287,8 @@ func (c *CVL) generateTableData(config bool, jsonNode *jsonquery.Node) (*yparser
 			//process batch leaf creation
 			if errObj := c.yp.AddMultiLeafNodes(modelInfo.tableInfo[tableName].module, listNode, c.batchLeaf); errObj.ErrCode != yparser.YP_SUCCESS {
 				cvlErrObj = createCVLErrObj(errObj, jsonNode)
+				CVL_LOG(WARNING, "Failed to create leaf nodes, data = %v", c.batchLeaf)
+				c.yp.FreeNode(topNode)
 				return nil, cvlErrObj
 			}
 

@@ -892,7 +892,10 @@ func (c *CVL) generateYangParserData(jsonNode *jsonquery.Node, root **yparser.YP
 		if *root, errObj = c.yp.MergeSubtree(*root, topNode); errObj.ErrCode != yparser.YP_SUCCESS {
 			CVL_LOG(WARNING, "Unable to merge translated YANG data(libyang) "+
 				"while translating from request data to YANG format")
-			defer c.yp.FreeNode(topNode)
+			//MergeSubtree uses LYD_OPT_DESTRUCT, which spends src (topNode)
+			//on success and failure. Free dest only.
+			c.yp.FreeNode(*root)
+			*root = nil
 			cvlErrObj.ErrCode = CVL_SYNTAX_ERROR
 			return cvlErrObj
 		}
@@ -926,7 +929,7 @@ func (c *CVL) generateYangValidatorData(jsonNode *jsonquery.Node) CVLErrorInfo {
 		CVL_LOG(WARNING, "Unable to merge translated YANG data while "+
 			"translating from request data to YANG format")
 		cvlYErrObj.ErrCode = CVL_SYNTAX_ERROR
-		return cvlErrObj
+		return cvlYErrObj
 	}
 	if IsTraceAllowed(TRACE_CACHE) {
 		TRACE_LOG(TRACE_CACHE, "After merge, YANG data tree = %s",
@@ -947,13 +950,14 @@ func (c *CVL) translateToYang(jsonMap *map[string]interface{}, buildSyntaxDOM bo
 		///Generate YANG data for Yang Validator
 		cvlError := c.generateYangValidatorData(jsonNode)
 		if cvlError.ErrCode != CVL_SUCCESS {
+			c.yp.FreeNode(root)
 			return nil, cvlError
 		}
 		if buildSyntaxDOM {
 			//Visit each top level list in a loop for creating table data
 			cvlError = c.generateYangParserData(jsonNode, &root)
 			if cvlError.ErrCode != CVL_SUCCESS {
-				defer c.yp.FreeNode(root)
+				c.yp.FreeNode(root)
 				return nil, cvlError
 			}
 		}
@@ -965,7 +969,10 @@ func (c *CVL) translateToYang(jsonMap *map[string]interface{}, buildSyntaxDOM bo
 // Validate config - syntax and semantics
 func (c *CVL) validate(data *yparser.YParserNode) CVLRetCode {
 
-	depData := c.fetchDataToTmpCache()
+	depData, fetchErr := c.fetchDataToTmpCache()
+	if fetchErr.ErrCode != CVL_SUCCESS {
+		return fetchErr.ErrCode
+	}
 
 	if IsTraceAllowed(TRACE_LIBYANG) {
 		TRACE_LOG(TRACE_LIBYANG, "\nValidate1 data=%v\n", c.yp.NodeDump(data))

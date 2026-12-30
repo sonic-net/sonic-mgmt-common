@@ -265,11 +265,15 @@ func (c *CVL) ValidateIncrementalConfig(jsonData string) CVLRetCode {
 		}
 	}
 
-	existingData := c.fetchDataToTmpCache()
+	existingData, fetchErr := c.fetchDataToTmpCache()
+	if fetchErr.ErrCode != CVL_SUCCESS {
+		return fetchErr.ErrCode
+	}
 
 	//Merge existing data for update syntax or checking duplicate entries
 	if existingData != nil {
 		if _, err := c.yp.MergeSubtree(root, existingData); err.ErrCode != yparser.YP_SUCCESS {
+			//LYD_OPT_DESTRUCT already spent existingData; dest is freed by defer.
 			return CVL_ERROR
 		}
 	}
@@ -497,11 +501,17 @@ func (c *CVL) ValidateEditConfig(cfgData []cmn.CVLEditConfigData) (cvlErr CVLErr
 
 	if errN.ErrCode == CVL_SUCCESS {
 		//Get dependent data from Redis
-		depData := c.fetchDataToTmpCache() //fetch data to temp cache for temporary validation
+		depData, fetchErr := c.fetchDataToTmpCache() //fetch data to temp cache for temporary validation
+		if fetchErr.ErrCode != CVL_SUCCESS {
+			fetchErr.CVLErrDetails = cvlErrorMap[fetchErr.ErrCode]
+			return fetchErr, fetchErr.ErrCode
+		}
 		if checkSyntax {
 			if cvlErrObj, cvlRetCode := c.validateSyntax(yang, depData); cvlRetCode != CVL_SUCCESS {
 				return cvlErrObj, cvlRetCode
 			}
+		} else {
+			c.yp.FreeNode(depData)
 		}
 	} else {
 		return errN, errN.ErrCode

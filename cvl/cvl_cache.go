@@ -210,7 +210,7 @@ func (c *CVL) fetchTableDataToTmpCache(tableName string, dbKeys map[string]inter
 }
 
 // populate redis data to cache
-func (c *CVL) fetchDataToTmpCache() *yparser.YParserNode {
+func (c *CVL) fetchDataToTmpCache() (*yparser.YParserNode, CVLErrorInfo) {
 	if IsTraceAllowed(TRACE_CACHE) {
 		TRACE_LOG(TRACE_CACHE, "\n%v, Entered fetchToTmpCache", time.Now())
 	}
@@ -248,19 +248,31 @@ func (c *CVL) fetchDataToTmpCache() *yparser.YParserNode {
 		data, err := jsonquery.ParseJsonMap(&c.tmpDbCache)
 
 		if err != nil {
-			return nil
+			c.yp.FreeNode(root)
+			return nil, CVLErrorInfo{ErrCode: CVL_SYNTAX_ERROR, Msg: "Failed to parse cache data"}
 		}
 
 		//Build yang tree for each table and cache it
 		for jsonNode := data.FirstChild; jsonNode != nil; jsonNode = jsonNode.NextSibling {
 			TRACE_LOG(TRACE_CACHE, "Top Node=%v\n", jsonNode.Data)
 			//Visit each top level list in a loop for creating table data
-			topNode, _ := c.generateTableData(true, jsonNode)
+			topNode, genErr := c.generateTableData(true, jsonNode)
+			if genErr.ErrCode != CVL_SUCCESS {
+				c.yp.FreeNode(root)
+				return nil, genErr
+			}
+			//Empty tables are dropped from tmpDbCache before parse. A nil
+			//topNode with success (no list entries) is not a syntax error.
+			if topNode == nil {
+				continue
+			}
 			if root == nil {
 				root = topNode
 			} else {
 				if root, errObj = c.yp.MergeSubtree(root, topNode); errObj.ErrCode != yparser.YP_SUCCESS {
-					return nil
+					//LYD_OPT_DESTRUCT already spent topNode.
+					c.yp.FreeNode(root)
+					return nil, CVLErrorInfo{ErrCode: CVL_SYNTAX_ERROR, Msg: "Unable to merge cache YANG data"}
 				}
 			}
 
@@ -269,7 +281,8 @@ func (c *CVL) fetchDataToTmpCache() *yparser.YParserNode {
 			if topYangNode == nil {
 				cvlYErrObj.ErrCode = CVL_SYNTAX_ERROR
 				CVL_LOG(WARNING, "Unable to translate cache data to YANG format")
-				return nil
+				c.yp.FreeNode(root)
+				return nil, cvlYErrObj
 			}
 
 			//Create a full document and merge with main YANG data
@@ -288,7 +301,8 @@ func (c *CVL) fetchDataToTmpCache() *yparser.YParserNode {
 				CVL_LOG(WARNING, "Unable to merge translated YANG data while "+
 					"translating from cache data to YANG format")
 				cvlYErrObj.ErrCode = CVL_SYNTAX_ERROR
-				return nil
+				c.yp.FreeNode(root)
+				return nil, cvlYErrObj
 			}
 			if IsTraceAllowed(TRACE_CACHE) {
 				TRACE_LOG(TRACE_CACHE, "After cache merge = %s",
@@ -304,7 +318,7 @@ func (c *CVL) fetchDataToTmpCache() *yparser.YParserNode {
 		}
 		TRACE_LOG(TRACE_CACHE, "\n%v, Exiting fetchToTmpCache", time.Now())
 	}
-	return root
+	return root, CVLErrorInfo{ErrCode: CVL_SUCCESS}
 }
 
 func (c *CVL) clearTmpDbCache() {
