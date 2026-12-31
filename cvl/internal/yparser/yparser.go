@@ -24,6 +24,7 @@ package yparser
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"unsafe"
@@ -1300,8 +1301,19 @@ func Finish() {
 	}
 }
 
+// pinOSThread keeps this goroutine on one OS thread until unlock runs.
+// libyang stores errors per pthread ID; Go may migrate the goroutine between a
+// failing C call and getErrorDetails(), which then returns YP_INTERNAL_UNKNOWN.
+func pinOSThread() (unlock func()) {
+	runtime.LockOSThread()
+	return runtime.UnlockOSThread
+}
+
 // ParseSchemaFile Parse YIN schema file
 func ParseSchemaFile(modelFile string) (*YParserModule, YParserError) {
+	unlock := pinOSThread()
+	defer unlock()
+
 	var module *C.struct_lys_module
 	csModelFile := C.CString(modelFile)
 	defer C.free(unsafe.Pointer(csModelFile))
@@ -1313,6 +1325,9 @@ func ParseSchemaFile(modelFile string) (*YParserModule, YParserError) {
 }
 
 func (yp *YParser) AddContainerNode(module *YParserModule, parent *YParserNode, name string) (*YParserNode, YParserError) {
+	unlock := pinOSThread()
+	defer unlock()
+
 	nameCStr := C.CString(name)
 	defer C.free(unsafe.Pointer(nameCStr))
 	ret := (*YParserNode)(C.golyd_new_inner((*C.struct_lyd_node)(parent), (*C.struct_lys_module)(module), (*C.char)(nameCStr)))
@@ -1325,6 +1340,9 @@ func (yp *YParser) AddContainerNode(module *YParserModule, parent *YParserNode, 
 }
 
 func (yp *YParser) AddListNode(module *YParserModule, parent *YParserNode, name string, keys []*YParserLeafValue) (*YParserNode, YParserError) {
+	unlock := pinOSThread()
+	defer unlock()
+
 	var keylist string
 
 	// libyang3 wants the keys baked into the call as a predicate-string of
@@ -1383,6 +1401,9 @@ func (yp *YParser) AddMultiLeafNodes(module *YParserModule, parent *YParserNode,
 		return YParserError{ErrCode: YP_SUCCESS}
 	}
 
+	unlock := pinOSThread()
+	defer unlock()
+
 	leafValArr := make([]C.struct_leaf_value, len(multiLeaf))
 	tmpArr := make([]*C.char, len(multiLeaf)*2)
 
@@ -1437,6 +1458,9 @@ func (yp *YParser) MergeSubtree(root, node *YParserNode) (*YParserNode, YParserE
 		return root, YParserError{ErrCode: YP_SUCCESS}
 	}
 
+	unlock := pinOSThread()
+	defer unlock()
+
 	if IsTraceAllowed(TRACE_YPARSER) {
 		rootdumpStr := yp.NodeDump((*YParserNode)(rootTmp))
 		TRACE_LOG(TRACE_YPARSER, "Root subtree = %v\n", rootdumpStr)
@@ -1456,6 +1480,9 @@ func (yp *YParser) MergeSubtree(root, node *YParserNode) (*YParserNode, YParserE
 
 // createTempDepData merge depdata and data to create temp data. used in syntax, semantic and custom validation
 func (yp *YParser) mergeDepData(data *(*C.struct_lyd_node), depData *YParserNode, destruct bool) YParserError {
+	unlock := pinOSThread()
+	defer unlock()
+
 	d := C.int(0)
 	if destruct {
 		d = 1
@@ -1469,6 +1496,9 @@ func (yp *YParser) mergeDepData(data *(*C.struct_lyd_node), depData *YParserNode
 
 // ValidateSyntax Perform syntax checks
 func (yp *YParser) ValidateSyntax(data *YParserNode, depData *YParserNode) YParserError {
+	unlock := pinOSThread()
+	defer unlock()
+
 	dataPtr := (*C.struct_lyd_node)(data)
 
 	if depData != nil {
