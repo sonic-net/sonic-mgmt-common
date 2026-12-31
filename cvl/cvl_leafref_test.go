@@ -349,6 +349,65 @@ func TestValidateEditConfig_Create_Leafref_With_Other_DataType_In_Union_Non_Exis
 	})
 }
 
+// Singleton MGMT_PORT in the YANG tree must not satisfy a mismatched union leafref key.
+func TestValidateEditConfig_Create_Union_Leafref_Single_Tree_Instance_Key_Mismatch_Negative(t *testing.T) {
+	cfgData := []cmn.CVLEditConfigData{
+		cmn.CVLEditConfigData{
+			cmn.VALIDATE_ALL,
+			cmn.OP_CREATE,
+			"MGMT_PORT|eth0",
+			map[string]string{
+				"admin_status": "up",
+			},
+			false,
+		},
+		cmn.CVLEditConfigData{
+			cmn.VALIDATE_ALL,
+			cmn.OP_CREATE,
+			"SFLOW|global",
+			map[string]string{
+				"admin_state": "up",
+				"agent_id":    "Ethernet9999",
+			},
+			false,
+		},
+	}
+
+	verifyValidateEditConfig(t, cfgData, CVLErrorInfo{
+		ErrCode:          cvl.CVL_SEMANTIC_DEPENDENT_DATA_MISSING,
+		TableName:        "SFLOW",
+		Keys:             []string{"global"},
+		ConstraintErrMsg: "No instance found for 'Ethernet9999'",
+		ErrAppTag:        "instance-required",
+	})
+}
+
+func TestValidateEditConfig_Create_Union_Leafref_Single_Tree_Instance_Key_Match_Positive(t *testing.T) {
+	cfgData := []cmn.CVLEditConfigData{
+		cmn.CVLEditConfigData{
+			cmn.VALIDATE_ALL,
+			cmn.OP_CREATE,
+			"MGMT_PORT|eth0",
+			map[string]string{
+				"admin_status": "up",
+			},
+			false,
+		},
+		cmn.CVLEditConfigData{
+			cmn.VALIDATE_ALL,
+			cmn.OP_CREATE,
+			"SFLOW|global",
+			map[string]string{
+				"admin_state": "up",
+				"agent_id":    "eth0",
+			},
+			false,
+		},
+	}
+
+	verifyValidateEditConfig(t, cfgData, Success)
+}
+
 func TestValidateEditConfig_Delete_Leafref(t *testing.T) {
 	setupTestData(t, map[string]interface{}{
 		"PORTCHANNEL": map[string]interface{}{
